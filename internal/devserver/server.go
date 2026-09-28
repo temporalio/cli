@@ -78,6 +78,7 @@ type StartOptions struct {
 	UIAssetPath           string
 	UICodecEndpoint       string
 	UIDisableNewsFetch    bool
+	CLIVersion            string // Version of the CLI that runs the dev server, given to the UI as its distribution version
 	PublicPath            string
 	DatabaseFile          string
 	MetricsPort           int
@@ -168,7 +169,14 @@ func (s *Server) SuppressWarnings() {
 }
 
 func (s *StartOptions) buildUIServer() *uiserver.Server {
-	return uiserver.NewServer(uiserveroptions.WithConfigProvider(&uiconfig.Config{
+	return uiserver.NewServer(uiserveroptions.WithConfigProvider(s.uiConfig()))
+}
+
+// uiConfig is the config of the embedded UI server. The dev server names
+// itself as a CLI install, so the UI and the server can tell it apart from a
+// Docker, Helm or source install of the UI.
+func (s *StartOptions) uiConfig() *uiconfig.Config {
+	return &uiconfig.Config{
 		Host:                MaybeEscapeIPv6(s.UIIP),
 		Port:                s.UIPort,
 		TemporalGRPCAddress: fmt.Sprintf("%v:%v", MaybeEscapeIPv6(s.FrontendIP), s.FrontendPort),
@@ -179,7 +187,9 @@ func (s *StartOptions) buildUIServer() *uiserver.Server {
 		CORS:                uiconfig.CORS{CookieInsecure: true},
 		HideLogs:            true,
 		DisableNewsFetch:    s.UIDisableNewsFetch,
-	}))
+		Distribution:        "cli",
+		DistributionVersion: s.CLIVersion,
+	}
 }
 
 func (s *StartOptions) buildServer() (temporal.Server, *slog.LevelVar, error) {
