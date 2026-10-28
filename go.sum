@@ -545,6 +545,8 @@ go.temporal.io/sdk/contrib/envconfig v1.1.0 h1:9HGsyrZytjdcZeWJwQlczqYulMhmHS2PR
 go.temporal.io/sdk/contrib/envconfig v1.1.0/go.mod h1:th96Zl21YH2mHEe3uZ5Dw0KwZFSF4I2oSwTcUxGA19Y=
 go.temporal.io/server v1.29.0-135.0.0.20261027191414-bf81a4c20009 h1:gFi39tM7NtedBMryDl6loxvKKpi7eESvZfGaWH46Qcc=
 go.temporal.io/server v1.29.0-135.0.0.20261027191414-bf81a4c20009/go.mod h1:qqkCsy2vnbqJILCAlQQpoXxjywHmnZ3rKWEPyqEqcis=
+go.temporal.io/server v1.33.0-165.0 h1:sZTroQeeST1c/H7k7JIsDznAfKoIt1J1mePc5yKhynA=
+go.temporal.io/server v1.33.0-165.0/go.mod h1:+eRNFeKRF3IPSXzBCy9PhrSw1zXFrdw1MrxdRhuaa7w=
 go.temporal.io/server v1.33.0-166.3 h1:y3tLzHag7F6Pv5EieBUJk2+RlTkUhKT1TaC7k5k2HcQ=
 go.temporal.io/server v1.33.0-166.3/go.mod h1:SP/bukdhfHYhAlaz7oghgdNZvJtEaBmPjzvSbvkS2jk=
 go.temporal.io/testx v0.0.0-20261029001555-ddcb0739798d h1:SK9slpVz38T0H1ldMpsh/GFWrVTZw7gWC3i2An0rviI=
