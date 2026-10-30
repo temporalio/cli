@@ -555,6 +555,8 @@ go.temporal.io/server v1.33.0-165.0 h1:sZTroQeeST1c/H7k7JIsDznAfKoIt1J1mePc5yKhy
 go.temporal.io/server v1.33.0-165.0/go.mod h1:+eRNFeKRF3IPSXzBCy9PhrSw1zXFrdw1MrxdRhuaa7w=
 go.temporal.io/server v1.33.0-166.3 h1:y3tLzHag7F6Pv5EieBUJk2+RlTkUhKT1TaC7k5k2HcQ=
 go.temporal.io/server v1.33.0-166.3/go.mod h1:SP/bukdhfHYhAlaz7oghgdNZvJtEaBmPjzvSbvkS2jk=
+go.temporal.io/testx v0.0.0-20261028001837-eec3975de26f h1:D61aaxDgdkRK9CvGxxgDH26oqABa/TIgsbEjb89NMoY=
+go.temporal.io/testx v0.0.0-20261028001837-eec3975de26f/go.mod h1:T3nNOPpInc8t5TL9vz9li9untPQANYexE36UQeXObqQ=
 go.temporal.io/testx v0.0.0-20261029001555-ddcb0739798d h1:SK9slpVz38T0H1ldMpsh/GFWrVTZw7gWC3i2An0rviI=
 go.temporal.io/testx v0.0.0-20261029001555-ddcb0739798d/go.mod h1:nL3IFIKnioDnUxNaqKLyzR2tZUK6THrXsaQuVjNYVX8=
 go.uber.org/atomic v1.11.0 h1:ZvwS0R+56ePWxUNi+Atn9dWONBPp/AUETXlHW0DxSjE=
