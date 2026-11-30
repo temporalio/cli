@@ -2118,11 +2118,11 @@ commands:
           compute provider.
 
   - name: temporal worker deployment version compute-config aws-agentcore
-    summary: Create or update AWS Agentcore compute configuration (Experimental)
+    summary: Create or update Amazon Bedrock AgentCore compute configuration (Experimental)
     description: |
-      AWS Agentcore commands set the compute configuration of a Worker
-      Deployment Version for an AWS Bedrock Agentcore Runtime that spawns a
-      Worker in the Worker Deployment:
+      Amazon Bedrock AgentCore commands set the compute configuration of a
+      Worker Deployment Version for an Amazon Bedrock AgentCore Runtime that
+      spawns a Worker in the Worker Deployment:
 
       ```
       temporal worker deployment version compute-config aws-agentcore [command] [options]
@@ -2131,17 +2131,17 @@ commands:
       Note: This is an experimental feature and may change in the future.
 
   - name: temporal worker deployment version compute-config aws-agentcore create
-    summary: Create a Version with AWS Agentcore compute configuration (Experimental)
+    summary: Create a Version with Amazon Bedrock AgentCore compute configuration (Experimental)
     description: |
       Create a new Worker Deployment Version with compute configuration for an
-      AWS Bedrock Agentcore Runtime that spawns a Worker in the Worker
+      Amazon Bedrock AgentCore Runtime that spawns a Worker in the Worker
       Deployment:
 
       ```
       temporal worker deployment version compute-config aws-agentcore create \
           --deployment-name YourDeploymentName \
           --build-id YourBuildID \
-          --endpoint-arn YourAgentcoreRuntimeEndpointARN \
+          --endpoint-arn YourAgentCoreRuntimeEndpointARN \
           --assume-role-arn YourAssumeRoleARN \
           --assume-role-external-id YourExternalID
       ```
@@ -2155,7 +2155,7 @@ commands:
       temporal worker deployment version compute-config aws-agentcore create \
           --deployment-name YourDeploymentName \
           --build-id YourBuildID \
-          --endpoint-arn YourAgentcoreRuntimeEndpointARN \
+          --endpoint-arn YourAgentCoreRuntimeEndpointARN \
           --assume-role-arn YourAssumeRoleARN \
           --assume-role-external-id YourExternalID \
           --scale-up-backlog-threshold 5 \
@@ -2181,27 +2181,27 @@ commands:
         type: string
         required: true
         description: |
-          AWS Bedrock Agentcore Runtime endpoint ARN to invoke when there are
+          Amazon Bedrock AgentCore Runtime endpoint ARN to invoke when there are
           no active pollers for task queue targets in the Worker Deployment.
           The endpoint ARN encodes the runtime, endpoint name, and region.
 
   - name: temporal worker deployment version compute-config aws-agentcore update
-    summary: Update AWS Agentcore compute configuration for a Version (Experimental)
+    summary: Update Amazon Bedrock AgentCore compute configuration for a Version (Experimental)
     description: |
       Update a scaling group in the compute configuration of a Worker
-      Deployment Version, for an AWS Bedrock Agentcore Runtime that spawns a
+      Deployment Version, for an Amazon Bedrock AgentCore Runtime that spawns a
       Worker in the Worker Deployment. Only the scaling group named by
       --scaling-group ("default" when unset) changes; other scaling groups
       are not affected.
 
-      To update the AWS Bedrock Agentcore Runtime endpoint associated with an
+      To update the Amazon Bedrock AgentCore Runtime endpoint associated with an
       existing Worker Deployment Version:
 
       ```
       temporal worker deployment version compute-config aws-agentcore update \
           --deployment-name YourDeploymentName \
           --build-id YourBuildID \
-          --endpoint-arn YourAgentcoreRuntimeEndpointARN \
+          --endpoint-arn YourAgentCoreRuntimeEndpointARN \
           --assume-role-arn YourAssumeRoleARN \
           --assume-role-external-id YourExternalID
       ```
@@ -2246,7 +2246,7 @@ commands:
       - name: endpoint-arn
         type: string
         description: |
-          AWS Bedrock Agentcore Runtime endpoint ARN to invoke when there are
+          Amazon Bedrock AgentCore Runtime endpoint ARN to invoke when there are
           no active pollers for task queue targets in the Worker Deployment.
           The endpoint ARN encodes the runtime, endpoint name, and region.
           Required when changing the compute provider.

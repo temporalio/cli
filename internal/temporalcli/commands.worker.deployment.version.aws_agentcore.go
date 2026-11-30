@@ -39,7 +39,7 @@ func (c *TemporalWorkerDeploymentVersionComputeConfigAwsAgentcoreUpdateCommand) 
 	return updateVersionScalingGroup(cctx, c.Parent.Parent.Parent.Parent.Parent, c.deploymentVersion(), c.ScalingGroup, update, awsAgentcoreProviderType)
 }
 
-// provider returns the AWS AgentCore provider to set, or nil to leave it
+// provider returns the Amazon Bedrock AgentCore provider to set, or nil to leave it
 // unchanged. The provider flags are all or nothing, because the provider's
 // details are replaced as a whole.
 func (c *TemporalWorkerDeploymentVersionComputeConfigAwsAgentcoreUpdateCommand) provider() (*computepb.ComputeProvider, error) {
@@ -53,10 +53,10 @@ func (c *TemporalWorkerDeploymentVersionComputeConfigAwsAgentcoreUpdateCommand) 
 	return awsAgentcoreProvider(c.EndpointArn, &c.AwsAssumeRoleOptions)
 }
 
-// The AWS Bedrock AgentCore Runtime compute provider.
+// The Amazon Bedrock AgentCore Runtime compute provider.
 const awsAgentcoreProviderType = "aws-agentcore"
 
-// awsAgentcoreProvider builds the AWS AgentCore compute provider from the
+// awsAgentcoreProvider builds the Amazon Bedrock AgentCore compute provider from the
 // provider flags. Provider config keys:
 // https://github.com/temporalio/temporal-auto-scaled-workers/blob/main/wci/workflow/compute_provider/aws_agentcore.go
 func awsAgentcoreProvider(endpointArn string, role *AwsAssumeRoleOptions) (*computepb.ComputeProvider, error) {
