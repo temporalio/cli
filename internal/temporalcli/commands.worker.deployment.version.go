@@ -545,4 +545,5 @@ func decodeRateBasedScalerSettings(s *computepb.ComputeScaler, fs *formattedScal
 	fs.ScaleDownStabilizationMs = count(scalerKeyNoSyncQuietMs)
 	fs.ScaleUpCooldownMs = count("scale_up_cooldown_ms")
 	fs.ScaleDownCooldownMs = count("scale_down_cooldown_ms")
+	fs.MetricsPollIntervalMs = count("metrics_poll_interval_ms")
 }

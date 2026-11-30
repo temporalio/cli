@@ -43,15 +43,12 @@ func (c *TemporalWorkerDeploymentVersionComputeConfigGcpCloudRunUpdateCommand) r
 	}
 	switch {
 	case provider != nil:
-		// Provider (re)configuration: rebuild the provider and scaler type.
-		// As in update-version-compute-config, the scaler's settings are only
-		// replaced when the scaler flags are passed; otherwise they are kept.
+		// Provider (re)configuration: rebuild the provider and scaler type,
+		// and reset scaler.details to the scaler flags that are passed (none
+		// means the server defaults).
 		sg.Provider = provider
 		sg.Scaler = &computepb.ComputeScaler{Type: rateBasedScalerType, Details: scalerDetails}
-		paths = append(paths, "provider.type", "provider.details", "scaler.type")
-		if scalerDetails != nil {
-			paths = append(paths, "scaler.details")
-		}
+		paths = append(paths, "provider.type", "provider.details", "scaler.type", "scaler.details")
 	case scalerDetails != nil:
 		// Scaler-only update: change scaler.details without touching the
 		// provider or scaler type.
@@ -117,57 +114,74 @@ func gcpCloudRunProvider(project, region, workerPool, serviceAccount string) (*c
 
 // details builds the details of the worker controller's rate-based scaler, used
 // by compute providers that size a set of Workers, such as GCP Cloud Run, from
-// the scaler flags. The flags are all or nothing, because the scaler's details
-// are replaced as a whole and the server checks them against each other. It
-// returns nil when none are set, so the server defaults apply. Config keys:
+// the scaler flags that are set. Each flag that is not set keeps the server
+// default. The server checks the settings against each other and against its
+// defaults for the flags that are not set. Config keys:
 // https://github.com/temporalio/temporal-auto-scaled-workers/blob/main/wci/workflow/scaling_algorithm/rate_based.go
 func (o *RateBasedScalerOptions) details() (*commonpb.Payload, error) {
-	flags := []string{
-		"min-instances", "max-instances", "initial-instances", "utilization-target",
-		"scale-down-stabilization-ms", "scale-up-cooldown-ms", "scale-down-cooldown-ms",
-	}
-	if !slices.ContainsFunc(flags, o.FlagSet.Changed) {
-		return nil, nil
-	}
-	for _, flag := range flags {
-		if !o.FlagSet.Changed(flag) {
-			return nil, fmt.Errorf("--min-instances, --max-instances, --initial-instances, --utilization-target, " +
-				"--scale-down-stabilization-ms, --scale-up-cooldown-ms, and --scale-down-cooldown-ms must be set together")
+	set := o.FlagSet.Changed
+	details := map[string]any{}
+	if set("min-instances") {
+		if o.MinInstances < 0 {
+			return nil, fmt.Errorf("--min-instances cannot be negative")
 		}
+		details[scalerKeyMinCount] = o.MinInstances
 	}
-	if o.MinInstances < 0 {
-		return nil, fmt.Errorf("--min-instances cannot be negative")
+	if set("max-instances") {
+		if o.MaxInstances < 1 {
+			return nil, fmt.Errorf("--max-instances must be at least 1")
+		}
+		details[scalerKeyMaxCount] = o.MaxInstances
 	}
-	if o.MaxInstances < 1 {
-		return nil, fmt.Errorf("--max-instances must be at least 1")
+	if set("initial-instances") {
+		details[scalerKeyInitialCount] = o.InitialInstances
 	}
-	if o.MinInstances > o.MaxInstances {
+	if set("utilization-target") {
+		// The (0, 1] range is intrinsic to utilization_target's meaning, not a
+		// default that could drift, so mirroring the check here is safe.
+		if o.UtilizationTarget <= 0 || o.UtilizationTarget > 1 {
+			return nil, fmt.Errorf("--utilization-target must be greater than 0 and at most 1")
+		}
+		details[scalerKeyUtilizationTarget] = o.UtilizationTarget
+	}
+	if set("scale-down-stabilization-ms") {
+		if o.ScaleDownStabilizationMs < 0 {
+			return nil, fmt.Errorf("--scale-down-stabilization-ms cannot be negative")
+		}
+		details[scalerKeyNoSyncQuietMs] = o.ScaleDownStabilizationMs
+	}
+	if set("scale-up-cooldown-ms") {
+		if o.ScaleUpCooldownMs < 0 {
+			return nil, fmt.Errorf("--scale-up-cooldown-ms cannot be negative")
+		}
+		details["scale_up_cooldown_ms"] = o.ScaleUpCooldownMs
+	}
+	if set("scale-down-cooldown-ms") {
+		if o.ScaleDownCooldownMs < 0 {
+			return nil, fmt.Errorf("--scale-down-cooldown-ms cannot be negative")
+		}
+		details["scale_down_cooldown_ms"] = o.ScaleDownCooldownMs
+	}
+	if set("metrics-poll-interval-ms") {
+		if o.MetricsPollIntervalMs < 0 {
+			return nil, fmt.Errorf("--metrics-poll-interval-ms cannot be negative")
+		}
+		details["metrics_poll_interval_ms"] = o.MetricsPollIntervalMs
+	}
+	if set("min-instances") && set("max-instances") && o.MinInstances > o.MaxInstances {
 		return nil, fmt.Errorf("--min-instances cannot exceed --max-instances")
 	}
-	if o.InitialInstances < o.MinInstances || o.InitialInstances > o.MaxInstances {
+	if set("initial-instances") && set("min-instances") && set("max-instances") && (o.InitialInstances < o.MinInstances || o.InitialInstances > o.MaxInstances) {
 		return nil, fmt.Errorf("--initial-instances must be between --min-instances and --max-instances")
 	}
-	// The (0, 1] range is intrinsic to utilization_target's meaning, not a
-	// default that could drift, so mirroring the check here is safe.
-	if o.UtilizationTarget <= 0 || o.UtilizationTarget > 1 {
-		return nil, fmt.Errorf("--utilization-target must be greater than 0 and at most 1")
+	if set("metrics-poll-interval-ms") && set("scale-up-cooldown-ms") && o.ScaleUpCooldownMs > o.MetricsPollIntervalMs {
+		return nil, fmt.Errorf("--scale-up-cooldown-ms cannot exceed --metrics-poll-interval-ms")
 	}
-	if o.ScaleDownStabilizationMs < 0 {
-		return nil, fmt.Errorf("--scale-down-stabilization-ms cannot be negative")
+	if set("metrics-poll-interval-ms") && set("scale-down-cooldown-ms") && o.ScaleDownCooldownMs > o.MetricsPollIntervalMs {
+		return nil, fmt.Errorf("--scale-down-cooldown-ms cannot exceed --metrics-poll-interval-ms")
 	}
-	if o.ScaleUpCooldownMs < 0 {
-		return nil, fmt.Errorf("--scale-up-cooldown-ms cannot be negative")
+	if len(details) == 0 {
+		return nil, nil
 	}
-	if o.ScaleDownCooldownMs < 0 {
-		return nil, fmt.Errorf("--scale-down-cooldown-ms cannot be negative")
-	}
-	return converter.GetDefaultDataConverter().ToPayload(map[string]any{
-		scalerKeyMinCount:          o.MinInstances,
-		scalerKeyMaxCount:          o.MaxInstances,
-		scalerKeyInitialCount:      o.InitialInstances,
-		scalerKeyUtilizationTarget: o.UtilizationTarget,
-		scalerKeyNoSyncQuietMs:     o.ScaleDownStabilizationMs,
-		"scale_up_cooldown_ms":     o.ScaleUpCooldownMs,
-		"scale_down_cooldown_ms":   o.ScaleDownCooldownMs,
-	})
+	return converter.GetDefaultDataConverter().ToPayload(details)
 }

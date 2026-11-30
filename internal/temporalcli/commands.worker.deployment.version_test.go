@@ -298,13 +298,14 @@ func (s *SharedServerSuite) TestComputeConfig_Describe() {
 func (s *SharedServerSuite) TestComputeConfig_Describe_RateBased() {
 	fake := s.newFakeComputeConfigServer()
 	details, err := converter.GetDefaultDataConverter().ToPayload(map[string]any{
-		"min_count":              1,
-		"max_count":              3,
-		"initial_count":          1,
-		"utilization_target":     0.75,
-		"no_sync_quiet_ms":       300000,
-		"scale_up_cooldown_ms":   5000,
-		"scale_down_cooldown_ms": 30000,
+		"min_count":                1,
+		"max_count":                3,
+		"initial_count":            1,
+		"utilization_target":       0.75,
+		"no_sync_quiet_ms":         300000,
+		"scale_up_cooldown_ms":     5000,
+		"scale_down_cooldown_ms":   30000,
+		"metrics_poll_interval_ms": 45000,
 	})
 	s.NoError(err)
 	fake.setComputeConfig(&computepb.ComputeConfig{
@@ -326,7 +327,7 @@ func (s *SharedServerSuite) TestComputeConfig_Describe_RateBased() {
 	res := s.Execute(describeArgs...)
 	s.NoError(res.Err)
 	s.ContainsOnSameLine(res.Stdout.String(), "Scaler",
-		"rate-based (min_instances 1, max_instances 3, initial_instances 1, utilization_target 0.75, "+
+		"rate-based (metrics_poll_interval_ms 45000, min_instances 1, max_instances 3, initial_instances 1, utilization_target 0.75, "+
 			"scale_down_stabilization_ms 300000, scale_up_cooldown_ms 5000, scale_down_cooldown_ms 30000)")
 
 	res = s.Execute(append(describeArgs, "-o", "json")...)
@@ -346,6 +347,7 @@ func (s *SharedServerSuite) TestComputeConfig_Describe_RateBased() {
 		"scaleDownStabilizationMs": float64(300000),
 		"scaleUpCooldownMs":        float64(5000),
 		"scaleDownCooldownMs":      float64(30000),
+		"metricsPollIntervalMs":    float64(45000),
 	}, described.ScalingGroups["default"].Scaler)
 }
 

@@ -32,9 +32,6 @@ func cloudRunScalerArgs(minInstances, maxInstances, initialInstances, utilizatio
 	}
 }
 
-const cloudRunScalerFlagsTogetherErr = "--min-instances, --max-instances, --initial-instances, --utilization-target, " +
-	"--scale-down-stabilization-ms, --scale-up-cooldown-ms, and --scale-down-cooldown-ms must be set together"
-
 func (s *SharedServerSuite) TestComputeConfig_GcpCloudRun_Create() {
 	fake := s.newFakeComputeConfigServer()
 	fake.versionMissing = true
@@ -90,6 +87,22 @@ func (s *SharedServerSuite) TestComputeConfig_GcpCloudRun_ScalerSettings() {
 		"no_sync_quiet_ms":       float64(300000),
 		"scale_up_cooldown_ms":   float64(5000),
 		"scale_down_cooldown_ms": float64(30000),
+	}, s.decodePayloadMap(scaler.GetDetails()))
+
+	// Only the scaler flags that are passed are sent; the server defaults
+	// apply to the rest.
+	fake.versionMissing = true
+	res = s.Execute(cloudRunComputeConfigArgs("create", s.Address(), uuid.NewString(),
+		"--max-instances", "5", "--utilization-target", "0.6", "--metrics-poll-interval-ms", "45000")...)
+	s.NoError(res.Err)
+	creates = fake.takeCreates()
+	s.Len(creates, 1)
+	scaler = creates[0].GetComputeConfig().GetScalingGroups()["default"].GetScaler()
+	s.Equal("rate-based", scaler.GetType())
+	s.Equal(map[string]any{
+		"max_count":                float64(5),
+		"utilization_target":       0.6,
+		"metrics_poll_interval_ms": float64(45000),
 	}, s.decodePayloadMap(scaler.GetDetails()))
 }
 
@@ -150,16 +163,17 @@ func (s *SharedServerSuite) TestComputeConfig_GcpCloudRun_PartialUpdate() {
 	s.Equal(scalerSettings, s.decodePayloadMap(sg.GetScaler().GetDetails()))
 	s.Equal([]enumspb.TaskQueueType{enumspb.TASK_QUEUE_TYPE_ACTIVITY}, sg.GetTaskQueueTypes())
 
-	// Without the scaler flags, the provider flags keep the scaler settings.
+	// Without the scaler flags, changing the provider resets the scaler
+	// settings to the server defaults.
 	res = s.Execute(cloudRunComputeConfigArgs("update", s.Address(), deploymentName,
 		"--scaling-group", "aws-us-west-2-ac", "--worker-pool", "payments-worker-v2")...)
 	s.NoError(res.Err)
-	s.Equal([]string{"provider.type", "provider.details", "scaler.type"},
+	s.Equal([]string{"provider.type", "provider.details", "scaler.type", "scaler.details"},
 		onlyUpdate("aws-us-west-2-ac").GetUpdateMask().GetPaths())
 	sg = stored("aws-us-west-2-ac")
 	s.Equal("payments-worker-v2", s.decodePayloadMap(sg.GetProvider().GetDetails())["worker_pool"])
 	s.Equal("rate-based", sg.GetScaler().GetType())
-	s.Equal(scalerSettings, s.decodePayloadMap(sg.GetScaler().GetDetails()))
+	s.Nil(sg.GetScaler().GetDetails())
 
 	// Scaler flags on their own change only the scaler details.
 	res = s.Execute(args(append([]string{"--scaling-group", "aws-us-west-2-ac"}, cloudRunScalerArgs("1", "3", "1", "0.75", "300000", "2000", "60000")...)...)...)
@@ -180,8 +194,15 @@ func (s *SharedServerSuite) TestComputeConfig_GcpCloudRun_PartialUpdate() {
 		"scale_down_cooldown_ms": float64(60000),
 	}, s.decodePayloadMap(sg.GetScaler().GetDetails()))
 
-	// The provider flags are passed together, the scaler flags are passed
-	// together, and something must be passed.
+	// The scaler is replaced as a whole: scaler flags that are not passed go
+	// back to their defaults.
+	res = s.Execute(args("--scaling-group", "aws-us-west-2-ac", "--scale-down-cooldown-ms", "45000")...)
+	s.NoError(res.Err)
+	s.Equal([]string{"scaler.details"}, onlyUpdate("aws-us-west-2-ac").GetUpdateMask().GetPaths())
+	s.Equal(map[string]any{"scale_down_cooldown_ms": float64(45000)},
+		s.decodePayloadMap(stored("aws-us-west-2-ac").GetScaler().GetDetails()))
+
+	// The provider flags are passed together, and something must be passed.
 	for _, tc := range []struct {
 		name    string
 		args    []string
@@ -201,16 +222,6 @@ func (s *SharedServerSuite) TestComputeConfig_GcpCloudRun_PartialUpdate() {
 			name:    "empty worker pool",
 			args:    args("--project", "p", "--worker-pool-region", "r", "--worker-pool", "", "--service-account", "sa"),
 			errText: "--worker-pool cannot be empty",
-		},
-		{
-			name:    "some scaler flags",
-			args:    args("--min-instances", "1", "--max-instances", "3"),
-			errText: cloudRunScalerFlagsTogetherErr,
-		},
-		{
-			name:    "cooldown alone",
-			args:    args("--scale-down-cooldown-ms", "45000"),
-			errText: cloudRunScalerFlagsTogetherErr,
 		},
 		{
 			name:    "nothing to update",
@@ -262,16 +273,6 @@ func (s *SharedServerSuite) TestComputeConfig_GcpCloudRun_Errors() {
 			errText: "--service-account cannot be empty",
 		},
 		{
-			name:    "some scaler flags",
-			args:    create("--utilization-target", "0.5"),
-			errText: cloudRunScalerFlagsTogetherErr,
-		},
-		{
-			name:    "size flags without cooldowns",
-			args:    create(cloudRunScalerArgs("1", "3", "1", "0.75", "0", "0", "0")[:10]...),
-			errText: cloudRunScalerFlagsTogetherErr,
-		},
-		{
 			name:    "negative min",
 			args:    create(cloudRunScalerArgs("-1", "3", "1", "0.75", "0", "2000", "60000")...),
 			errText: "--min-instances cannot be negative",
@@ -315,6 +316,31 @@ func (s *SharedServerSuite) TestComputeConfig_GcpCloudRun_Errors() {
 			name:    "negative scale-down cooldown",
 			args:    create(cloudRunScalerArgs("1", "3", "1", "0.75", "0", "0", "-1")...),
 			errText: "--scale-down-cooldown-ms cannot be negative",
+		},
+		{
+			name:    "negative metrics poll interval",
+			args:    create("--metrics-poll-interval-ms", "-1"),
+			errText: "--metrics-poll-interval-ms cannot be negative",
+		},
+		{
+			name:    "scale-up cooldown above metrics poll interval",
+			args:    create("--scale-up-cooldown-ms", "40000", "--metrics-poll-interval-ms", "30000"),
+			errText: "--scale-up-cooldown-ms cannot exceed --metrics-poll-interval-ms",
+		},
+		{
+			name:    "scale-down cooldown above metrics poll interval",
+			args:    create("--scale-down-cooldown-ms", "60000", "--metrics-poll-interval-ms", "45000"),
+			errText: "--scale-down-cooldown-ms cannot exceed --metrics-poll-interval-ms",
+		},
+		{
+			name:    "zero max alone",
+			args:    create("--max-instances", "0"),
+			errText: "--max-instances must be at least 1",
+		},
+		{
+			name:    "utilization above 1 alone",
+			args:    create("--utilization-target", "2"),
+			errText: "--utilization-target must be greater than 0 and at most 1",
 		},
 		{
 			name:    "empty scaling group",
