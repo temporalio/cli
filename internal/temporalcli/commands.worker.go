@@ -173,7 +173,7 @@ func (c *TemporalWorkerListCommand) run(cctx *CommandContext, args []string) err
 			return err
 		}
 
-		workers := resp.GetWorkersInfo()
+		workers := workersForListOutput(resp)
 		if cctx.JSONOutput {
 			for _, info := range workers {
 				if limit > 0 && printed >= limit {
@@ -229,6 +229,56 @@ func (c *TemporalWorkerListCommand) run(cctx *CommandContext, args []string) err
 	}
 
 	return nil
+}
+
+func workersForListOutput(resp *workflowservice.ListWorkersResponse) []*workerpb.WorkerInfo {
+	summaries := resp.GetWorkers()
+	details := resp.GetWorkersInfo()
+	if len(summaries) == 0 {
+		return details
+	}
+
+	// Use summaries for the worker list and keep full details when the server sends them.
+	detailsByKey := make(map[string]*workerpb.WorkerInfo, len(details))
+	for _, worker := range details {
+		if heartbeat := worker.GetWorkerHeartbeat(); heartbeat != nil {
+			detailsByKey[heartbeat.GetWorkerInstanceKey()] = worker
+		}
+	}
+
+	workers := make([]*workerpb.WorkerInfo, 0, len(summaries))
+	for _, summary := range summaries {
+		if summary == nil {
+			continue
+		}
+		if worker := detailsByKey[summary.GetWorkerInstanceKey()]; worker != nil {
+			workers = append(workers, worker)
+			continue
+		}
+
+		// Keep the existing JSON shape for list output when only summaries are available.
+		heartbeat := &workerpb.WorkerHeartbeat{
+			WorkerInstanceKey: summary.GetWorkerInstanceKey(),
+			WorkerIdentity:    summary.GetWorkerIdentity(),
+			TaskQueue:         summary.GetTaskQueue(),
+			DeploymentVersion: summary.GetDeploymentVersion(),
+			SdkName:           summary.GetSdkName(),
+			SdkVersion:        summary.GetSdkVersion(),
+			Status:            summary.GetStatus(),
+			StartTime:         summary.GetStartTime(),
+			Plugins:           summary.GetPlugins(),
+			Drivers:           summary.GetDrivers(),
+		}
+		if summary.GetHostName() != "" || summary.GetWorkerGroupingKey() != "" || summary.GetProcessId() != "" {
+			heartbeat.HostInfo = &workerpb.WorkerHostInfo{
+				HostName:          summary.GetHostName(),
+				WorkerGroupingKey: summary.GetWorkerGroupingKey(),
+				ProcessId:         summary.GetProcessId(),
+			}
+		}
+		workers = append(workers, &workerpb.WorkerInfo{WorkerHeartbeat: heartbeat})
+	}
+	return workers
 }
 
 func formatWorkerListRow(hb *workerpb.WorkerHeartbeat) workerListRow {
