@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"sync"
+	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	deploymentpb "go.temporal.io/api/deployment/v1"
 	enumspb "go.temporal.io/api/enums/v1"
 	workerpb "go.temporal.io/api/worker/v1"
@@ -53,7 +55,7 @@ func (s *SharedServerSuite) TestWorkerHeartbeat_List() {
 	s.Equal(heartbeat.WorkerIdentity, sentHeartbeatJSON.Heartbeat.WorkerIdentity)
 	s.Equal(heartbeat.TaskQueue, sentHeartbeatJSON.Heartbeat.TaskQueue)
 	s.Equal(heartbeat.WorkerInstanceKey, sentHeartbeatJSON.Heartbeat.WorkerInstanceKey)
-	s.False(sentHeartbeatJSON.Heartbeat.HeartbeatTime.IsZero())
+	s.Equal(heartbeat.StartTime.AsTime(), sentHeartbeatJSON.Heartbeat.StartTime)
 
 	res := s.Execute(
 		"worker", "list",
@@ -130,13 +132,87 @@ func (s *SharedServerSuite) TestWorkerHeartbeat_List_IncludeSystemWorkers() {
 	s.True(req.GetIncludeSystemWorkers())
 }
 
+// Worker list can display summary-only responses and still supports older servers.
+func (s *SharedServerSuite) TestWorkerListResponseCompatibility() {
+	legacy := &workerpb.WorkerInfo{
+		WorkerHeartbeat: &workerpb.WorkerHeartbeat{
+			WorkerInstanceKey: "legacy-key",
+			WorkerIdentity:    "legacy-identity",
+			TaskQueue:         "test-queue",
+			HeartbeatTime:     timestamppb.New(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)),
+		},
+	}
+	summary := &workerpb.WorkerListInfo{
+		WorkerInstanceKey: "summary-key",
+		WorkerIdentity:    "summary-identity",
+		TaskQueue:         "test-queue",
+		HostName:          "summary-host",
+	}
+	s.CommandHarness.Options.AdditionalClientGRPCDialOptions = append(
+		s.CommandHarness.Options.AdditionalClientGRPCDialOptions,
+		grpc.WithChainUnaryInterceptor(func(
+			ctx context.Context,
+			method string, req, reply any,
+			cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption,
+		) error {
+			if request, ok := req.(*workflowservice.ListWorkersRequest); ok {
+				response := reply.(*workflowservice.ListWorkersResponse)
+				switch request.GetQuery() {
+				case "summary-only":
+					response.Workers = []*workerpb.WorkerListInfo{summary}
+				case "mixed":
+					response.Workers = []*workerpb.WorkerListInfo{summary}
+					response.WorkersInfo = []*workerpb.WorkerInfo{
+						legacy,
+						{WorkerHeartbeat: &workerpb.WorkerHeartbeat{
+							WorkerInstanceKey: summary.GetWorkerInstanceKey(),
+							WorkerIdentity:    legacy.GetWorkerHeartbeat().GetWorkerIdentity(),
+							HeartbeatTime:     legacy.GetWorkerHeartbeat().GetHeartbeatTime(),
+						}},
+					}
+				default:
+					response.WorkersInfo = []*workerpb.WorkerInfo{legacy}
+				}
+				return nil
+			}
+			return invoker(ctx, method, req, reply, cc, opts...)
+		}),
+	)
+
+	for _, query := range []string{"summary-only", "mixed"} {
+		s.T().Run(query, func(t *testing.T) {
+			args := []string{"worker", "list", "--address", s.Address(), "--query", query}
+			res := s.Execute(args...)
+			require.NoError(t, res.Err)
+			require.Regexp(t, `(?m)summary-key[^\n]*test-queue[^\n]*summary-identity[^\n]*summary-host`, res.Stdout.String())
+			require.NotContains(t, res.Stdout.String(), "legacy-key")
+
+			res = s.Execute(append(args, "--output", "json")...)
+			require.NoError(t, res.Err)
+			var rows []heartbeatJSON
+			require.NoError(t, json.Unmarshal(res.Stdout.Bytes(), &rows))
+			require.Len(t, rows, 1)
+			require.Equal(t, "summary-key", rows[0].Heartbeat.WorkerInstanceKey)
+			require.Equal(t, "summary-host", rows[0].Heartbeat.HostInfo.HostName)
+			require.True(t, rows[0].Heartbeat.HeartbeatTime.IsZero())
+		})
+	}
+
+	s.T().Run("legacy-only", func(t *testing.T) {
+		res := s.Execute("worker", "list", "--address", s.Address(), "--output", "json")
+		require.NoError(t, res.Err)
+		var rows []heartbeatJSON
+		require.NoError(t, json.Unmarshal(res.Stdout.Bytes(), &rows))
+		require.Len(t, rows, 1)
+		require.Equal(t, "legacy-key", rows[0].Heartbeat.WorkerInstanceKey)
+		require.Equal(t, legacy.GetWorkerHeartbeat().GetHeartbeatTime().AsTime(), rows[0].Heartbeat.HeartbeatTime)
+	})
+}
+
 func (s *SharedServerSuite) TestWorkerHeartbeat_Describe() {
 	heartbeat, err := s.recordWorkerHeartbeat()
 	s.NoError(err)
 
-	listJSON := s.waitForWorkerListJSON(heartbeat.TaskQueue, heartbeat.WorkerInstanceKey)
-
-	var detail heartbeatJSON
 	res := s.Execute(
 		"worker", "describe",
 		"--address", s.Address(),
@@ -153,14 +229,6 @@ func (s *SharedServerSuite) TestWorkerHeartbeat_Describe() {
 	s.Equal(heartbeat.WorkerIdentity, parsed.Heartbeat.WorkerIdentity)
 	s.False(parsed.Heartbeat.StartTime.IsZero())
 	s.False(parsed.Heartbeat.HeartbeatTime.IsZero())
-
-	detail = parsed
-
-	s.Equal(heartbeat.WorkerInstanceKey, detail.Heartbeat.WorkerInstanceKey)
-	s.Equal(heartbeat.TaskQueue, detail.Heartbeat.TaskQueue)
-	s.Equal(heartbeat.WorkerIdentity, detail.Heartbeat.WorkerIdentity)
-	// Ensure that JSON output for list and describe are identical
-	s.Equal(listJSON, detail)
 
 	res = s.Execute(
 		"worker", "describe",

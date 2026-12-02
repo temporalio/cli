@@ -173,7 +173,7 @@ func (c *TemporalWorkerListCommand) run(cctx *CommandContext, args []string) err
 			return err
 		}
 
-		workers := resp.GetWorkersInfo()
+		workers := workerListFromResponse(resp)
 		if cctx.JSONOutput {
 			for _, info := range workers {
 				if limit > 0 && printed >= limit {
@@ -229,6 +229,44 @@ func (c *TemporalWorkerListCommand) run(cctx *CommandContext, args []string) err
 	}
 
 	return nil
+}
+
+// workerListFromResponse converts Workers to the CLI's existing list output format.
+// If Workers has no entries, it returns WorkersInfo directly for older servers.
+func workerListFromResponse(resp *workflowservice.ListWorkersResponse) []*workerpb.WorkerInfo {
+	summaries := resp.GetWorkers()
+	if len(summaries) == 0 {
+		return resp.GetWorkersInfo()
+	}
+
+	workers := make([]*workerpb.WorkerInfo, 0, len(summaries))
+	for _, summary := range summaries {
+		if summary == nil {
+			continue
+		}
+		// Keep the existing workerHeartbeat wrapper in JSON output.
+		heartbeat := &workerpb.WorkerHeartbeat{
+			WorkerInstanceKey: summary.GetWorkerInstanceKey(),
+			WorkerIdentity:    summary.GetWorkerIdentity(),
+			TaskQueue:         summary.GetTaskQueue(),
+			DeploymentVersion: summary.GetDeploymentVersion(),
+			SdkName:           summary.GetSdkName(),
+			SdkVersion:        summary.GetSdkVersion(),
+			Status:            summary.GetStatus(),
+			StartTime:         summary.GetStartTime(),
+			Plugins:           summary.GetPlugins(),
+			Drivers:           summary.GetDrivers(),
+		}
+		if summary.GetHostName() != "" || summary.GetWorkerGroupingKey() != "" || summary.GetProcessId() != "" {
+			heartbeat.HostInfo = &workerpb.WorkerHostInfo{
+				HostName:          summary.GetHostName(),
+				WorkerGroupingKey: summary.GetWorkerGroupingKey(),
+				ProcessId:         summary.GetProcessId(),
+			}
+		}
+		workers = append(workers, &workerpb.WorkerInfo{WorkerHeartbeat: heartbeat})
+	}
+	return workers
 }
 
 func formatWorkerListRow(hb *workerpb.WorkerHeartbeat) workerListRow {
