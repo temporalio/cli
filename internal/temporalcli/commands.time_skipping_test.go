@@ -75,6 +75,8 @@ func TestTimeSkippingInvalidFlags(t *testing.T) {
 			}
 			if noun == "workflow" {
 				cases = append(cases, invalidFlagsCase{
+					"poll with run ID", "poll", []string{"--fast-forward-id", "YourFastForwardId", "--run-id", "YourRunId"}, "unknown flag: --run-id"})
+				cases = append(cases, invalidFlagsCase{
 					"ID without duration", "enable", []string{"--fast-forward-id", "YourFastForwardId"}, "--fast-forward-id requires --fast-forward-duration"})
 			}
 			for _, tc := range cases {

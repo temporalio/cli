@@ -5108,9 +5108,12 @@ commands:
 
       Use the global `--command-timeout` flag to limit how long the poll waits.
       A failed fast-forward or poll timeout returns a nonzero exit status.
-    option-sets:
-      - workflow-reference
     options:
+      - name: workflow-id
+        type: string
+        short: w
+        description: Workflow ID.
+        required: true
       - name: fast-forward-id
         type: string
         required: true
