@@ -173,7 +173,7 @@ func (c *TemporalWorkerListCommand) run(cctx *CommandContext, args []string) err
 			return err
 		}
 
-		workers := workersForListOutput(resp)
+		workers := workerListRecords(resp)
 		if cctx.JSONOutput {
 			for _, info := range workers {
 				if limit > 0 && printed >= limit {
@@ -231,20 +231,11 @@ func (c *TemporalWorkerListCommand) run(cctx *CommandContext, args []string) err
 	return nil
 }
 
-func workersForListOutput(resp *workflowservice.ListWorkersResponse) []*workerpb.WorkerInfo {
+func workerListRecords(resp *workflowservice.ListWorkersResponse) []*workerpb.WorkerInfo {
 	summaries := resp.GetWorkers()
-	details := resp.GetWorkersInfo()
 	if len(summaries) == 0 {
 		// Older servers may only send the deprecated workers_info field.
-		return details
-	}
-
-	// Keep heartbeat details for workers that appear in both fields.
-	detailsByKey := make(map[string]*workerpb.WorkerInfo, len(details))
-	for _, worker := range details {
-		if heartbeat := worker.GetWorkerHeartbeat(); heartbeat != nil {
-			detailsByKey[heartbeat.GetWorkerInstanceKey()] = worker
-		}
+		return resp.GetWorkersInfo()
 	}
 
 	workers := make([]*workerpb.WorkerInfo, 0, len(summaries))
@@ -252,12 +243,7 @@ func workersForListOutput(resp *workflowservice.ListWorkersResponse) []*workerpb
 		if summary == nil {
 			continue
 		}
-		if worker := detailsByKey[summary.GetWorkerInstanceKey()]; worker != nil {
-			workers = append(workers, worker)
-			continue
-		}
-
-		// Keep the existing JSON shape for list output when only summaries are available.
+		// Keep the existing workerHeartbeat wrapper in JSON output.
 		heartbeat := &workerpb.WorkerHeartbeat{
 			WorkerInstanceKey: summary.GetWorkerInstanceKey(),
 			WorkerIdentity:    summary.GetWorkerIdentity(),

@@ -55,7 +55,7 @@ func (s *SharedServerSuite) TestWorkerHeartbeat_List() {
 	s.Equal(heartbeat.WorkerIdentity, sentHeartbeatJSON.Heartbeat.WorkerIdentity)
 	s.Equal(heartbeat.TaskQueue, sentHeartbeatJSON.Heartbeat.TaskQueue)
 	s.Equal(heartbeat.WorkerInstanceKey, sentHeartbeatJSON.Heartbeat.WorkerInstanceKey)
-	s.False(sentHeartbeatJSON.Heartbeat.HeartbeatTime.IsZero())
+	s.Equal(heartbeat.StartTime.AsTime(), sentHeartbeatJSON.Heartbeat.StartTime)
 
 	res := s.Execute(
 		"worker", "list",
@@ -162,7 +162,14 @@ func (s *SharedServerSuite) TestWorkerListResponseCompatibility() {
 					response.Workers = []*workerpb.WorkerListInfo{summary}
 				case "mixed":
 					response.Workers = []*workerpb.WorkerListInfo{summary}
-					response.WorkersInfo = []*workerpb.WorkerInfo{legacy}
+					response.WorkersInfo = []*workerpb.WorkerInfo{
+						legacy,
+						{WorkerHeartbeat: &workerpb.WorkerHeartbeat{
+							WorkerInstanceKey: summary.GetWorkerInstanceKey(),
+							WorkerIdentity:    legacy.GetWorkerHeartbeat().GetWorkerIdentity(),
+							HeartbeatTime:     legacy.GetWorkerHeartbeat().GetHeartbeatTime(),
+						}},
+					}
 				default:
 					response.WorkersInfo = []*workerpb.WorkerInfo{legacy}
 				}
@@ -187,6 +194,7 @@ func (s *SharedServerSuite) TestWorkerListResponseCompatibility() {
 			require.Len(t, rows, 1)
 			require.Equal(t, "summary-key", rows[0].Heartbeat.WorkerInstanceKey)
 			require.Equal(t, "summary-host", rows[0].Heartbeat.HostInfo.HostName)
+			require.True(t, rows[0].Heartbeat.HeartbeatTime.IsZero())
 		})
 	}
 
@@ -205,9 +213,6 @@ func (s *SharedServerSuite) TestWorkerHeartbeat_Describe() {
 	heartbeat, err := s.recordWorkerHeartbeat()
 	s.NoError(err)
 
-	listJSON := s.waitForWorkerListJSON(heartbeat.TaskQueue, heartbeat.WorkerInstanceKey)
-
-	var detail heartbeatJSON
 	res := s.Execute(
 		"worker", "describe",
 		"--address", s.Address(),
@@ -224,14 +229,6 @@ func (s *SharedServerSuite) TestWorkerHeartbeat_Describe() {
 	s.Equal(heartbeat.WorkerIdentity, parsed.Heartbeat.WorkerIdentity)
 	s.False(parsed.Heartbeat.StartTime.IsZero())
 	s.False(parsed.Heartbeat.HeartbeatTime.IsZero())
-
-	detail = parsed
-
-	s.Equal(heartbeat.WorkerInstanceKey, detail.Heartbeat.WorkerInstanceKey)
-	s.Equal(heartbeat.TaskQueue, detail.Heartbeat.TaskQueue)
-	s.Equal(heartbeat.WorkerIdentity, detail.Heartbeat.WorkerIdentity)
-	// Ensure that JSON output for list and describe are identical
-	s.Equal(listJSON, detail)
 
 	res = s.Execute(
 		"worker", "describe",
