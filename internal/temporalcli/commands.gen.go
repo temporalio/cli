@@ -5909,9 +5909,9 @@ func NewTemporalWorkflowTimeSkippingEnableCommand(cctx *CommandContext, parent *
 }
 
 type TemporalWorkflowTimeSkippingPollCommand struct {
-	Parent  *TemporalWorkflowTimeSkippingCommand
-	Command cobra.Command
-	WorkflowReferenceOptions
+	Parent        *TemporalWorkflowTimeSkippingCommand
+	Command       cobra.Command
+	WorkflowId    string
 	FastForwardId string
 }
 
@@ -5927,9 +5927,10 @@ func NewTemporalWorkflowTimeSkippingPollCommand(cctx *CommandContext, parent *Te
 		s.Command.Long = "Poll Workflow time-skipping status for a specific fast-forward setting:\n\n```\ntemporal workflow time-skipping poll \\\n    --namespace YourNamespace \\\n    --workflow-id YourWorkflowId \\\n    --fast-forward-id YourFastForwardId\n```\n\nUse the global `--command-timeout` flag to limit how long the poll waits.\nA failed fast-forward or poll timeout returns a nonzero exit status."
 	}
 	s.Command.Args = cobra.NoArgs
+	s.Command.Flags().StringVarP(&s.WorkflowId, "workflow-id", "w", "", "Workflow ID. Required.")
+	_ = cobra.MarkFlagRequired(s.Command.Flags(), "workflow-id")
 	s.Command.Flags().StringVar(&s.FastForwardId, "fast-forward-id", "", "ID of the fast-forward to poll. Required.")
 	_ = cobra.MarkFlagRequired(s.Command.Flags(), "fast-forward-id")
-	s.WorkflowReferenceOptions.BuildFlags(s.Command.Flags())
 	s.Command.Run = func(c *cobra.Command, args []string) {
 		if err := s.run(cctx, args); err != nil {
 			cctx.Options.Fail(err)
