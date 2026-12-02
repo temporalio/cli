@@ -235,10 +235,11 @@ func workersForListOutput(resp *workflowservice.ListWorkersResponse) []*workerpb
 	summaries := resp.GetWorkers()
 	details := resp.GetWorkersInfo()
 	if len(summaries) == 0 {
+		// Older servers may only send the deprecated workers_info field.
 		return details
 	}
 
-	// Use summaries for the worker list and keep full details when the server sends them.
+	// Keep heartbeat details for workers that appear in both fields.
 	detailsByKey := make(map[string]*workerpb.WorkerInfo, len(details))
 	for _, worker := range details {
 		if heartbeat := worker.GetWorkerHeartbeat(); heartbeat != nil {
