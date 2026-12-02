@@ -173,7 +173,7 @@ func (c *TemporalWorkerListCommand) run(cctx *CommandContext, args []string) err
 			return err
 		}
 
-		workers := workerListRecords(resp)
+		workers := workerListFromResponse(resp)
 		if cctx.JSONOutput {
 			for _, info := range workers {
 				if limit > 0 && printed >= limit {
@@ -231,10 +231,11 @@ func (c *TemporalWorkerListCommand) run(cctx *CommandContext, args []string) err
 	return nil
 }
 
-func workerListRecords(resp *workflowservice.ListWorkersResponse) []*workerpb.WorkerInfo {
+// workerListFromResponse converts Workers to the CLI's existing list output format.
+// If Workers has no entries, it returns WorkersInfo directly for older servers.
+func workerListFromResponse(resp *workflowservice.ListWorkersResponse) []*workerpb.WorkerInfo {
 	summaries := resp.GetWorkers()
 	if len(summaries) == 0 {
-		// Older servers may only send the deprecated workers_info field.
 		return resp.GetWorkersInfo()
 	}
 
