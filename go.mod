@@ -10,17 +10,17 @@ require (
 	github.com/fatih/color v1.19.0
 	github.com/google/uuid v1.6.0
 	github.com/mattn/go-isatty v0.0.23
-	github.com/nexus-rpc/sdk-go v0.7.0
+	github.com/nexus-rpc/sdk-go v0.8.0
 	github.com/olekukonko/tablewriter v0.0.5
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/pflag v1.0.10
 	github.com/stretchr/testify v1.12.1
 	github.com/temporalio/cli/cliext v0.0.0
-	github.com/temporalio/ui-server/v2 v2.56.4
-	go.temporal.io/api v1.64.1-0.20261030195137-01272cbd37c9
-	go.temporal.io/sdk v1.49.0
+	github.com/temporalio/ui-server/v2 v2.58.1
+	go.temporal.io/api v1.64.4
+	go.temporal.io/sdk v1.52.1-0.20261202231524-20e9cbc2994f
 	go.temporal.io/sdk/contrib/envconfig v1.1.0
-	go.temporal.io/server v1.33.0-166.3
+	go.temporal.io/server v1.33.0-168.3
 	golang.org/x/exp v0.0.0-20260611194520-c48552f49976
 	golang.org/x/mod v0.41.0
 	golang.org/x/term v0.47.0
