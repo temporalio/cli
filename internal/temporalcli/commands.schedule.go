@@ -570,7 +570,7 @@ func patchScheduleTimeSkipping(cctx *CommandContext, parent *TemporalScheduleCom
 		return err
 	}
 	defer cl.Close()
-	err = cl.ScheduleClient().GetHandle(cctx, scheduleID).SetTimeSkippingConfig(cctx, client.ScheduleSetTimeSkippingConfigOptions{Config: config})
+	err = timeskipping.SetScheduleTimeSkippingConfig(cctx, cl.ScheduleClient().GetHandle(cctx, scheduleID), timeskipping.ScheduleSetTimeSkippingConfigOptions{Config: config})
 	if err != nil {
 		return err
 	}
@@ -605,7 +605,7 @@ func (c *TemporalScheduleTimeSkippingPollCommand) run(cctx *CommandContext, args
 	handle := cl.ScheduleClient().GetHandle(cctx, c.ScheduleId)
 
 	res, err := timeskipping.PollScheduleFastForward(cctx, handle,
-		timeskipping.PollScheduleFastForwardOptions{FastForwardID: c.FastForwardId})
+		timeskipping.SchedulePollFastForwardOptions{FastForwardID: c.FastForwardId})
 	if err != nil {
 		return err
 	}
