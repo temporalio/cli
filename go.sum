@@ -338,8 +338,8 @@ github.com/ncruces/go-strftime v1.0.0 h1:HMFp8mLCTPp341M/ZnA4qaf7ZlsbTc+miZjCLOF
 github.com/ncruces/go-strftime v1.0.0/go.mod h1:Fwc5htZGVVkseilnfgOVb9mKy6w1naJmn9CehxcKcls=
 github.com/nexus-rpc/nexus-proto-annotations v0.1.0 h1:2fELd+9sqUtNu6Fg//pw8YFsxOvp8vZ8hfP0nHhNI80=
 github.com/nexus-rpc/nexus-proto-annotations v0.1.0/go.mod h1:n3UjF1bPCW8llR8tHvbxJ+27yPWrhpo8w/Yg1IOuY0Y=
-github.com/nexus-rpc/sdk-go v0.7.0 h1:38NrfY5rLnZAiMMs2ZfCKI/CSDzdfJG+27iAgfA8bUI=
-github.com/nexus-rpc/sdk-go v0.7.0/go.mod h1:FHdPfVQwRuJFZFTF0Y2GOAxCrbIBNrcPna9slkGKPYk=
+github.com/nexus-rpc/sdk-go v0.8.0 h1:xQbsF3KHlCwbIt7fMkAk6gx2iE/NYsg9pHRTZgq95VQ=
+github.com/nexus-rpc/sdk-go v0.8.0/go.mod h1:FHdPfVQwRuJFZFTF0Y2GOAxCrbIBNrcPna9slkGKPYk=
 github.com/niemeyer/pretty v0.0.0-20200227124842-a10e7caefd8e/go.mod h1:zD1mROLANZcx1PVRCS0qkT7pwLkGfwJo4zjcN/Tysno=
 github.com/olekukonko/tablewriter v0.0.5 h1:P2Ga83D34wi1o9J6Wh1mRuqd4mF/x/lgBS7N7AbDhec=
 github.com/olekukonko/tablewriter v0.0.5/go.mod h1:hPp6KlRPjbx+hW8ykQs1w3UBbZlj6HuIJcUGPhkA7kY=
@@ -479,12 +479,12 @@ go.opentelemetry.io/otel/trace v1.45.0 h1:l/mP6Uv7oNO7/TblbhpbgMidxhq1uO/rPsikOy
 go.opentelemetry.io/otel/trace v1.45.0/go.mod h1:qoJJA2xNMnxRrdISU/kLtfUH2wNeQbiv+jhs/CxI8bc=
 go.opentelemetry.io/proto/otlp v1.11.0 h1:5rrYs0Ykyj50sdU/JU0x8etU+LubXWb+gED6TbEdMIk=
 go.opentelemetry.io/proto/otlp v1.11.0/go.mod h1:SmVizdCOAm3XBtG1g1NnOdhW6jtddT72hLMhv8VwA8E=
-go.temporal.io/api v1.64.3 h1:Q2oP9jVB5pSputb2j3BLAEjJsi8A2tSzMojqcSGyga0=
-go.temporal.io/api v1.64.3/go.mod h1:acM0I9WPuYg8W3Pd9jOZvEgi7mRUttUQ4+e7fowKVnM=
+go.temporal.io/api v1.64.4 h1:SHiPMuT9j/txHwk9QAsFE4/KNMcXtgD9z9f5L4ERBLU=
+go.temporal.io/api v1.64.4/go.mod h1:acM0I9WPuYg8W3Pd9jOZvEgi7mRUttUQ4+e7fowKVnM=
 go.temporal.io/auto-scaled-workers v0.0.0-20261030203857-75274b664c29 h1:wr2yPeTpZAvovJ1tQviQFfcZQRuqvdhU1T+6yvZ23S0=
 go.temporal.io/auto-scaled-workers v0.0.0-20261030203857-75274b664c29/go.mod h1:Wcxj1DAGbC/tQwcfX8VjGhVKM9+/idGDQIvYx/gf13Y=
-go.temporal.io/sdk v1.49.1-0.20261028204201-93056ed9a9de h1:uI7eiW/cJ0Q/HKKPMiCrL0lBIEmkB4LrNaZ8Ev7YUi8=
-go.temporal.io/sdk v1.49.1-0.20261028204201-93056ed9a9de/go.mod h1:OsF05yeW+3KDYpBEn8BQmj78RXX3qWo/SPJr3s5PLK4=
+go.temporal.io/sdk v1.52.1-0.20261202231524-20e9cbc2994f h1:Ze3hiwLZiFF4ifH0btrOV7UI63TFJHA2fH9+hyDzA+k=
+go.temporal.io/sdk v1.52.1-0.20261202231524-20e9cbc2994f/go.mod h1:H0KRRzQ/L5EZwtVOIsOyqq16Gm/1meYGJhzwBCZ+lkk=
 go.temporal.io/sdk/contrib/envconfig v1.1.0 h1:9HGsyrZytjdcZeWJwQlczqYulMhmHS2PRcarcFRjMRE=
 go.temporal.io/sdk/contrib/envconfig v1.1.0/go.mod h1:th96Zl21YH2mHEe3uZ5Dw0KwZFSF4I2oSwTcUxGA19Y=
 go.temporal.io/server v1.33.0-168.3 h1:CSzVO6eM/qgd3jbLLh6IKBXe05DIWcv3RPeHViLfOIc=
