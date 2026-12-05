@@ -2628,3 +2628,7 @@ func (s *SharedServerSuite) TestActivity_CancelTerminateDelete_BatchRateLimit() 
 		s.Equal(rps, startBatchRequest.MaxOperationsPerSecond)
 	}
 }
+
+func (s *SharedServerSuite) TestActivity_List_LimitBoundsPageSize() {
+	s.assertListPageSizes("activity", "list")
+}

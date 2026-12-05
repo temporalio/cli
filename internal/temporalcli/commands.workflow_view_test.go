@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -565,6 +566,51 @@ func (s *SharedServerSuite) TestWorkflow_List() {
 	out = res.Stdout.String()
 	s.ContainsOnSameLine(out, "name", "DevWorkflow")
 	s.ContainsOnSameLine(out, "status", "WORKFLOW_EXECUTION_STATUS_COMPLETED")
+}
+
+func (s *SharedServerSuite) TestWorkflow_List_LimitBoundsPageSize() {
+	s.assertListPageSizes("workflow", "list")
+}
+
+// assertListPageSizes runs the given list command with combinations of --limit
+// and --page-size and checks the page size sent on the first list request.
+func (s *SharedServerSuite) assertListPageSizes(command ...string) {
+	var pageSize atomic.Int32
+	s.CommandHarness.Options.AdditionalClientGRPCDialOptions = append(
+		s.CommandHarness.Options.AdditionalClientGRPCDialOptions,
+		grpc.WithChainUnaryInterceptor(func(
+			ctx context.Context,
+			method string, req, reply any,
+			cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption,
+		) error {
+			switch req := req.(type) {
+			case *workflowservice.ListWorkflowExecutionsRequest:
+				pageSize.CompareAndSwap(-1, req.PageSize)
+			case *workflowservice.ListActivityExecutionsRequest:
+				pageSize.CompareAndSwap(-1, req.PageSize)
+			case *workflowservice.ListNexusOperationExecutionsRequest:
+				pageSize.CompareAndSwap(-1, req.PageSize)
+			}
+			return invoker(ctx, method, req, reply, cc, opts...)
+		}),
+	)
+
+	for _, tc := range []struct {
+		flags    []string
+		expected int32
+	}{
+		{nil, 0},
+		{[]string{"--limit", "1"}, 1},
+		{[]string{"--limit", "2", "--page-size", "5"}, 2},
+		{[]string{"--limit", "5", "--page-size", "2"}, 2},
+		{[]string{"--page-size", "3"}, 3},
+	} {
+		pageSize.Store(-1)
+		args := append(append(append([]string{}, command...), "--address", s.Address()), tc.flags...)
+		res := s.Execute(args...)
+		s.NoError(res.Err)
+		s.Equal(tc.expected, pageSize.Load(), "flags %v", tc.flags)
+	}
 }
 
 func (s *SharedServerSuite) TestWorkflow_Count() {
