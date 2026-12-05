@@ -455,7 +455,7 @@ func (c *TemporalWorkflowListCommand) pageFetcher(
 	cl client.Client,
 ) func(next []byte) (workflowPage, error) {
 
-	if c.Limit > 0 && c.Limit < c.PageSize {
+	if c.Limit > 0 && (c.PageSize <= 0 || c.Limit < c.PageSize) {
 		c.PageSize = c.Limit
 	}
 	return func(next []byte) (workflowPage, error) {

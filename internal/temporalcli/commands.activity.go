@@ -508,7 +508,7 @@ func (c *TemporalActivityListCommand) run(cctx *CommandContext, args []string) e
 	}
 	defer cl.Close()
 
-	if c.Limit > 0 && c.Limit < c.PageSize {
+	if c.Limit > 0 && (c.PageSize <= 0 || c.Limit < c.PageSize) {
 		c.PageSize = c.Limit
 	}
 
