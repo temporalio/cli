@@ -326,6 +326,12 @@ type payloadCodecInterceptorOptions struct {
 func newPayloadCodecGRPCClientInterceptor(
 	opts payloadCodecInterceptorOptions,
 ) (grpc.UnaryClientInterceptor, error) {
+	// Shared across all concurrent gRPC invocations on this client (such as
+	// `workflow trace`) so active inbound /decode calls never exceed the configured limit.
+	var inboundSem chan struct{}
+	if opts.inboundConcurrencyLimit > 0 {
+		inboundSem = make(chan struct{}, opts.inboundConcurrencyLimit)
+	}
 	return proxy.NewPayloadVisitorInterceptor(proxy.PayloadVisitorInterceptorOptions{
 		Outbound: &proxy.VisitPayloadsOptions{
 			Visitor: func(_ *proxy.VisitPayloadsContext, payloads []*commonpb.Payload) ([]*commonpb.Payload, error) {
@@ -335,7 +341,18 @@ func newPayloadCodecGRPCClientInterceptor(
 			ConcurrencyLimit:     opts.outboundConcurrencyLimit,
 		},
 		Inbound: &proxy.VisitPayloadsOptions{
-			Visitor: func(_ *proxy.VisitPayloadsContext, payloads []*commonpb.Payload) ([]*commonpb.Payload, error) {
+			Visitor: func(vpc *proxy.VisitPayloadsContext, payloads []*commonpb.Payload) ([]*commonpb.Payload, error) {
+				if inboundSem != nil {
+					if err := vpc.Err(); err != nil {
+						return nil, err
+					}
+					select {
+					case inboundSem <- struct{}{}:
+						defer func() { <-inboundSem }()
+					case <-vpc.Done():
+						return nil, vpc.Err()
+					}
+				}
 				return opts.codec.Decode(payloads)
 			},
 			SkipSearchAttributes: true,
@@ -352,14 +369,15 @@ func newRemotePayloadCodec(
 	codecEndpoint string,
 	codecAuth string,
 	codecHeaders map[string]string,
-	maxIdleConnsPerHost int,
+	maxConnsPerHost int,
 ) converter.PayloadCodec {
 	codecEndpoint = strings.ReplaceAll(codecEndpoint, "{namespace}", namespace)
 	var httpClient http.Client
-	if maxIdleConnsPerHost > 0 {
+	if maxConnsPerHost > 0 {
 		if defaultTransport, ok := http.DefaultTransport.(*http.Transport); ok {
 			transport := defaultTransport.Clone()
-			transport.MaxIdleConnsPerHost = maxIdleConnsPerHost
+			transport.MaxIdleConnsPerHost = maxConnsPerHost
+			transport.MaxConnsPerHost = maxConnsPerHost
 			httpClient.Transport = transport
 		}
 	}

@@ -690,3 +690,218 @@ func TestClientOptionsBuilder_RemoteCodec_SequentialOutboundAndInboundError(t *t
 		assert.Contains(t, err.Error(), "codec failure")
 	})
 }
+
+func TestClientOptionsBuilder_RemoteCodec_LimitEnforcedAcrossConcurrentRPCs(t *testing.T) {
+	t.Run("shared limit across parallel RPCs", func(t *testing.T) {
+		const (
+			numParallelRPCs  = 6
+			eventsPerRPC     = 8
+			codecConcurrency = 4
+		)
+
+		var (
+			inFlight     atomic.Int32
+			maxInFlight  atomic.Int32
+			totalDecodes atomic.Int32
+			barrierOpen  = make(chan struct{})
+			barrierOnce  sync.Once
+		)
+
+		codecHandler := converter.NewPayloadCodecHTTPHandler(testPrefixCodec{})
+		httpSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			cur := inFlight.Add(1)
+			recordMaxAtomic(&maxInFlight, cur)
+			totalDecodes.Add(1)
+			defer inFlight.Add(-1)
+
+			if cur >= codecConcurrency {
+				barrierOnce.Do(func() { close(barrierOpen) })
+			}
+			select {
+			case <-barrierOpen:
+			case <-time.After(3 * time.Second):
+			}
+			time.Sleep(5 * time.Millisecond)
+
+			codecHandler.ServeHTTP(w, r)
+		}))
+		defer httpSrv.Close()
+
+		grpcAddr := startFakeWorkflowGRPCServer(t, &fakeWorkflowServiceServer{
+			historyEvents: makeEncodedHistoryEvents(t, eventsPerRPC),
+		})
+
+		builder := &cliext.ClientOptionsBuilder{
+			CommonOptions: cliext.CommonOptions{DisableConfigFile: true, DisableConfigEnv: true},
+			ClientOptions: cliext.ClientOptions{
+				Address:          grpcAddr,
+				Namespace:        "test-ns",
+				CodecEndpoint:    httpSrv.URL,
+				CodecConcurrency: codecConcurrency,
+			},
+		}
+		opts, err := builder.Build(t.Context())
+		require.NoError(t, err)
+
+		dialOpts := append(opts.ConnectionOptions.DialOptions, grpc.WithTransportCredentials(insecure.NewCredentials()))
+		conn, err := grpc.NewClient(grpcAddr, dialOpts...)
+		require.NoError(t, err)
+		defer conn.Close()
+
+		wfClient := workflowservice.NewWorkflowServiceClient(conn)
+		errs := make([]error, numParallelRPCs)
+		resps := make([]*workflowservice.GetWorkflowExecutionHistoryResponse, numParallelRPCs)
+
+		var wg sync.WaitGroup
+		for i := range numParallelRPCs {
+			wg.Add(1)
+			go func(idx int) {
+				defer wg.Done()
+				resps[idx], errs[idx] = wfClient.GetWorkflowExecutionHistory(t.Context(), &workflowservice.GetWorkflowExecutionHistoryRequest{
+					Namespace: "test-ns",
+				})
+			}(i)
+		}
+		wg.Wait()
+
+		for i := range numParallelRPCs {
+			require.NoError(t, errs[i])
+			require.Len(t, resps[i].GetHistory().GetEvents(), eventsPerRPC)
+			for j, ev := range resps[i].GetHistory().GetEvents() {
+				payloads := ev.GetActivityTaskCompletedEventAttributes().GetResult().GetPayloads()
+				require.Len(t, payloads, 1)
+				assert.Equal(t, fmt.Sprintf(`"event-%d"`, j), string(payloads[0].Data))
+			}
+		}
+
+		assert.Equal(t, int32(numParallelRPCs*eventsPerRPC), totalDecodes.Load())
+		assert.Equal(t, int32(codecConcurrency), maxInFlight.Load(), "expected global concurrency capped at CodecConcurrency across parallel RPCs")
+	})
+
+	t.Run("serial limit across parallel RPCs when concurrency is 1", func(t *testing.T) {
+		const (
+			numParallelRPCs = 5
+			eventsPerRPC    = 4
+		)
+
+		var (
+			inFlight     atomic.Int32
+			maxInFlight  atomic.Int32
+			totalDecodes atomic.Int32
+		)
+
+		codecHandler := converter.NewPayloadCodecHTTPHandler(testPrefixCodec{})
+		httpSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			cur := inFlight.Add(1)
+			recordMaxAtomic(&maxInFlight, cur)
+			totalDecodes.Add(1)
+			time.Sleep(5 * time.Millisecond)
+			defer inFlight.Add(-1)
+			codecHandler.ServeHTTP(w, r)
+		}))
+		defer httpSrv.Close()
+
+		grpcAddr := startFakeWorkflowGRPCServer(t, &fakeWorkflowServiceServer{
+			historyEvents: makeEncodedHistoryEvents(t, eventsPerRPC),
+		})
+
+		builder := &cliext.ClientOptionsBuilder{
+			CommonOptions: cliext.CommonOptions{DisableConfigFile: true, DisableConfigEnv: true},
+			ClientOptions: cliext.ClientOptions{
+				Address:          grpcAddr,
+				Namespace:        "test-ns",
+				CodecEndpoint:    httpSrv.URL,
+				CodecConcurrency: 1,
+			},
+		}
+		opts, err := builder.Build(t.Context())
+		require.NoError(t, err)
+
+		dialOpts := append(opts.ConnectionOptions.DialOptions, grpc.WithTransportCredentials(insecure.NewCredentials()))
+		conn, err := grpc.NewClient(grpcAddr, dialOpts...)
+		require.NoError(t, err)
+		defer conn.Close()
+
+		wfClient := workflowservice.NewWorkflowServiceClient(conn)
+		errs := make([]error, numParallelRPCs)
+
+		var wg sync.WaitGroup
+		for i := range numParallelRPCs {
+			wg.Add(1)
+			go func(idx int) {
+				defer wg.Done()
+				_, errs[idx] = wfClient.GetWorkflowExecutionHistory(t.Context(), &workflowservice.GetWorkflowExecutionHistoryRequest{
+					Namespace: "test-ns",
+				})
+			}(i)
+		}
+		wg.Wait()
+
+		for i := range numParallelRPCs {
+			require.NoError(t, errs[i])
+		}
+		assert.Equal(t, int32(numParallelRPCs*eventsPerRPC), totalDecodes.Load())
+		assert.Equal(t, int32(1), maxInFlight.Load(), "expected strictly 1 active /decode globally when CodecConcurrency=1")
+	})
+
+	t.Run("cancelled context aborts while waiting for shared limiter", func(t *testing.T) {
+		firstEntered := make(chan struct{})
+		releaseFirst := make(chan struct{})
+		var firstOnce sync.Once
+
+		codecHandler := converter.NewPayloadCodecHTTPHandler(testPrefixCodec{})
+		httpSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			firstOnce.Do(func() {
+				close(firstEntered)
+				<-releaseFirst
+			})
+			codecHandler.ServeHTTP(w, r)
+		}))
+		defer httpSrv.Close()
+
+		grpcAddr := startFakeWorkflowGRPCServer(t, &fakeWorkflowServiceServer{
+			historyEvents: makeEncodedHistoryEvents(t, 1),
+		})
+
+		builder := &cliext.ClientOptionsBuilder{
+			CommonOptions: cliext.CommonOptions{DisableConfigFile: true, DisableConfigEnv: true},
+			ClientOptions: cliext.ClientOptions{
+				Address:          grpcAddr,
+				Namespace:        "test-ns",
+				CodecEndpoint:    httpSrv.URL,
+				CodecConcurrency: 1,
+			},
+		}
+		opts, err := builder.Build(t.Context())
+		require.NoError(t, err)
+
+		dialOpts := append(opts.ConnectionOptions.DialOptions, grpc.WithTransportCredentials(insecure.NewCredentials()))
+		conn, err := grpc.NewClient(grpcAddr, dialOpts...)
+		require.NoError(t, err)
+		defer conn.Close()
+
+		wfClient := workflowservice.NewWorkflowServiceClient(conn)
+
+		// Occupy the single limiter slot with RPC #1.
+		rpc1Done := make(chan error, 1)
+		go func() {
+			_, callErr := wfClient.GetWorkflowExecutionHistory(t.Context(), &workflowservice.GetWorkflowExecutionHistoryRequest{
+				Namespace: "test-ns",
+			})
+			rpc1Done <- callErr
+		}()
+		<-firstEntered
+
+		// RPC #2 should abort promptly when its context is cancelled while waiting on inboundSem.
+		ctx2, cancel2 := context.WithTimeout(t.Context(), 50*time.Millisecond)
+		defer cancel2()
+		_, err2 := wfClient.GetWorkflowExecutionHistory(ctx2, &workflowservice.GetWorkflowExecutionHistoryRequest{
+			Namespace: "test-ns",
+		})
+		require.Error(t, err2)
+		assert.ErrorIs(t, err2, context.DeadlineExceeded)
+
+		close(releaseFirst)
+		require.NoError(t, <-rpc1Done)
+	})
+}
