@@ -586,7 +586,7 @@ func formatCalendarSpec(spec client.ScheduleCalendarSpec) *schedpb.CalendarSpec 
 }
 
 var reHours = regexp.MustCompile(`\d+h`)
-var reLetters = regexp.MustCompile(`[a-z]`)
+var reUnits = regexp.MustCompile(`[a-zµ]+`)
 
 func formatDuration(d time.Duration) string {
 	// Start with time.Duration standard formatting
@@ -601,8 +601,9 @@ func formatDuration(d time.Duration) string {
 		hours -= days * 24
 		return fmt.Sprintf("%dd%dh", days, hours)
 	})
-	// Insert spaces between fields for readability
-	s = reLetters.ReplaceAllString(s, "$0 ")
+	// Insert spaces between fields for readability. A unit can be more than one
+	// letter ("ms", "µs", "ns") and must stay in one piece.
+	s = reUnits.ReplaceAllString(s, "$0 ")
 	// Remove last space
 	s = strings.TrimSpace(s)
 	return s
