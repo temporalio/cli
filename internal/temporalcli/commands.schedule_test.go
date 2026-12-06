@@ -151,6 +151,21 @@ func (s *SharedServerSuite) TestSchedule_CreateDescribeCalendar() {
 	s.ContainsOnSameLine(out, "Spec", "dayOfWeek")
 }
 
+func (s *SharedServerSuite) TestSchedule_CreateDescribe_SubSecondJitter() {
+	schedId, _, res := s.createSchedule("--interval", "10d", "--jitter", "500ms")
+	s.NoError(res.Err)
+
+	res = s.Execute(
+		"schedule", "describe",
+		"--address", s.Address(),
+		"-s", schedId,
+	)
+	s.NoError(res.Err)
+	out := res.Stdout.String()
+	s.ContainsOnSameLine(out, "ScheduleId", schedId)
+	s.ContainsOnSameLine(out, "Jitter", "500ms")
+}
+
 func (s *SharedServerSuite) TestSchedule_CreateDescribe_SearchAttributes_Memo() {
 	s.t.Skip("Skipped until issue #590- Error printing typed search attributes inside schedule actions - is fixed")
 
