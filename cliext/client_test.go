@@ -1,20 +1,33 @@
 package cliext_test
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/temporalio/cli/cliext"
+	commonpb "go.temporal.io/api/common/v1"
+	enumspb "go.temporal.io/api/enums/v1"
+	historypb "go.temporal.io/api/history/v1"
+	"go.temporal.io/api/workflowservice/v1"
 	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/converter"
 	"golang.org/x/oauth2"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/protobuf/proto"
 )
 
 type mockOAuthServer struct {
@@ -271,4 +284,409 @@ func createTestOAuthConfig(t *testing.T, tokenURL string, expiry time.Time) stri
 	})
 	require.NoError(t, err)
 	return configFile
+}
+
+type testPrefixCodec struct{}
+
+func (testPrefixCodec) Encode(payloads []*commonpb.Payload) ([]*commonpb.Payload, error) {
+	ret := make([]*commonpb.Payload, len(payloads))
+	for i, p := range payloads {
+		cloned := proto.Clone(p).(*commonpb.Payload)
+		if cloned.Metadata == nil {
+			cloned.Metadata = map[string][]byte{}
+		}
+		cloned.Data = append([]byte("prefix-"), cloned.Data...)
+		cloned.Metadata["old-encoding"] = cloned.Metadata["encoding"]
+		cloned.Metadata["encoding"] = []byte("binary/prefixed")
+		ret[i] = cloned
+	}
+	return ret, nil
+}
+
+func (testPrefixCodec) Decode(payloads []*commonpb.Payload) ([]*commonpb.Payload, error) {
+	ret := make([]*commonpb.Payload, len(payloads))
+	for i, p := range payloads {
+		cloned := proto.Clone(p).(*commonpb.Payload)
+		if bytes.HasPrefix(cloned.Data, []byte("prefix-")) {
+			cloned.Data = bytes.TrimPrefix(cloned.Data, []byte("prefix-"))
+			cloned.Metadata["encoding"] = cloned.Metadata["old-encoding"]
+			delete(cloned.Metadata, "old-encoding")
+		}
+		ret[i] = cloned
+	}
+	return ret, nil
+}
+
+type fakeWorkflowServiceServer struct {
+	workflowservice.UnimplementedWorkflowServiceServer
+	historyEvents []*historypb.HistoryEvent
+	mu            sync.Mutex
+	lastStartReq  *workflowservice.StartWorkflowExecutionRequest
+}
+
+func (f *fakeWorkflowServiceServer) GetWorkflowExecutionHistory(
+	_ context.Context,
+	_ *workflowservice.GetWorkflowExecutionHistoryRequest,
+) (*workflowservice.GetWorkflowExecutionHistoryResponse, error) {
+	events := make([]*historypb.HistoryEvent, len(f.historyEvents))
+	for i, ev := range f.historyEvents {
+		events[i] = proto.Clone(ev).(*historypb.HistoryEvent)
+	}
+	return &workflowservice.GetWorkflowExecutionHistoryResponse{
+		History: &historypb.History{Events: events},
+	}, nil
+}
+
+func (f *fakeWorkflowServiceServer) StartWorkflowExecution(
+	_ context.Context,
+	req *workflowservice.StartWorkflowExecutionRequest,
+) (*workflowservice.StartWorkflowExecutionResponse, error) {
+	f.mu.Lock()
+	f.lastStartReq = proto.Clone(req).(*workflowservice.StartWorkflowExecutionRequest)
+	f.mu.Unlock()
+	return &workflowservice.StartWorkflowExecutionResponse{RunId: "test-run-id"}, nil
+}
+
+func startFakeWorkflowGRPCServer(t *testing.T, srv *fakeWorkflowServiceServer) string {
+	t.Helper()
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	grpcSrv := grpc.NewServer()
+	workflowservice.RegisterWorkflowServiceServer(grpcSrv, srv)
+	go func() { _ = grpcSrv.Serve(lis) }()
+	t.Cleanup(grpcSrv.Stop)
+	return lis.Addr().String()
+}
+
+func makeEncodedHistoryEvents(t *testing.T, count int) []*historypb.HistoryEvent {
+	t.Helper()
+	codec := testPrefixCodec{}
+	events := make([]*historypb.HistoryEvent, count)
+	for i := range count {
+		plain := &commonpb.Payload{
+			Metadata: map[string][]byte{"encoding": []byte("json/plain")},
+			Data:     []byte(fmt.Sprintf(`"event-%d"`, i)),
+		}
+		encoded, err := codec.Encode([]*commonpb.Payload{plain})
+		require.NoError(t, err)
+		events[i] = &historypb.HistoryEvent{
+			EventId:   int64(i + 1),
+			EventType: enumspb.EVENT_TYPE_ACTIVITY_TASK_COMPLETED,
+			Attributes: &historypb.HistoryEvent_ActivityTaskCompletedEventAttributes{
+				ActivityTaskCompletedEventAttributes: &historypb.ActivityTaskCompletedEventAttributes{
+					Result: &commonpb.Payloads{Payloads: encoded},
+				},
+			},
+		}
+	}
+	return events
+}
+
+func recordMaxAtomic(maxVal *atomic.Int32, current int32) {
+	for {
+		prev := maxVal.Load()
+		if current <= prev || maxVal.CompareAndSwap(prev, current) {
+			return
+		}
+	}
+}
+
+func TestClientOptionsBuilder_RemoteCodec_ConcurrentInboundDecode(t *testing.T) {
+	const (
+		numEvents          = 48
+		expectedMaxConns   = 16
+		barrierConcurrency = 8
+	)
+
+	var (
+		inFlight      atomic.Int32
+		maxInFlight   atomic.Int32
+		totalDecodes  atomic.Int32
+		newTCPConns   atomic.Int32
+		barrierOpen   = make(chan struct{})
+		barrierOnce   sync.Once
+		headerCheckMu sync.Mutex
+		headerErr     error
+	)
+
+	codecHandler := converter.NewPayloadCodecHTTPHandler(testPrefixCodec{})
+	mux := http.NewServeMux()
+	mux.HandleFunc("/test-ns/decode", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Namespace") != "test-ns" ||
+			r.Header.Get("Authorization") != "Bearer secret-token" ||
+			r.Header.Get("X-Custom") != "payments" {
+			headerCheckMu.Lock()
+			if headerErr == nil {
+				headerErr = fmt.Errorf("unexpected headers: %v", r.Header)
+			}
+			headerCheckMu.Unlock()
+		}
+
+		cur := inFlight.Add(1)
+		recordMaxAtomic(&maxInFlight, cur)
+		totalDecodes.Add(1)
+		defer inFlight.Add(-1)
+
+		// Deterministic barrier: hold the first wave until barrierConcurrency requests
+		// are simultaneously in flight (would time out if decoding were sequential).
+		if cur >= barrierConcurrency {
+			barrierOnce.Do(func() { close(barrierOpen) })
+		}
+		select {
+		case <-barrierOpen:
+		case <-time.After(3 * time.Second):
+		}
+
+		r.URL.Path = "/decode"
+		codecHandler.ServeHTTP(w, r)
+	})
+
+	httpSrv := httptest.NewUnstartedServer(mux)
+	httpSrv.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			newTCPConns.Add(1)
+		}
+	}
+	httpSrv.Start()
+	defer httpSrv.Close()
+
+	grpcAddr := startFakeWorkflowGRPCServer(t, &fakeWorkflowServiceServer{
+		historyEvents: makeEncodedHistoryEvents(t, numEvents),
+	})
+
+	builder := &cliext.ClientOptionsBuilder{
+		CommonOptions: cliext.CommonOptions{DisableConfigFile: true, DisableConfigEnv: true},
+		ClientOptions: cliext.ClientOptions{
+			Address:       grpcAddr,
+			Namespace:     "test-ns",
+			CodecEndpoint: httpSrv.URL + "/{namespace}",
+			CodecAuth:     "Bearer secret-token",
+			CodecHeader:   []string{"X-Custom=payments"},
+		},
+	}
+	opts, err := builder.Build(t.Context())
+	require.NoError(t, err)
+
+	dialOpts := append(opts.ConnectionOptions.DialOptions, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	conn, err := grpc.NewClient(grpcAddr, dialOpts...)
+	require.NoError(t, err)
+	defer conn.Close()
+
+	wfClient := workflowservice.NewWorkflowServiceClient(conn)
+	resp, err := wfClient.GetWorkflowExecutionHistory(t.Context(), &workflowservice.GetWorkflowExecutionHistoryRequest{
+		Namespace: "test-ns",
+	})
+	require.NoError(t, err)
+	require.NoError(t, headerErr)
+
+	// Verify concurrency: ran in parallel and stayed strictly within default limit (16).
+	assert.Equal(t, int32(numEvents), totalDecodes.Load())
+	assert.GreaterOrEqual(t, maxInFlight.Load(), int32(barrierConcurrency), "expected concurrent /decode calls")
+	assert.LessOrEqual(t, maxInFlight.Load(), int32(expectedMaxConns), "expected concurrency bounded to default limit")
+
+	// Verify keep-alive connection pooling reused connections across waves.
+	assert.LessOrEqual(t, newTCPConns.Load(), int32(expectedMaxConns), "expected HTTP connections to be pooled and reused")
+
+	// Verify every single event decoded accurately in exact order.
+	require.Len(t, resp.GetHistory().GetEvents(), numEvents)
+	for i, ev := range resp.GetHistory().GetEvents() {
+		payloads := ev.GetActivityTaskCompletedEventAttributes().GetResult().GetPayloads()
+		require.Len(t, payloads, 1)
+		assert.Equal(t, "json/plain", string(payloads[0].Metadata["encoding"]))
+		assert.Equal(t, fmt.Sprintf(`"event-%d"`, i), string(payloads[0].Data))
+	}
+}
+
+func TestClientOptionsBuilder_RemoteCodec_SerialInboundWhenConcurrencyIsOne(t *testing.T) {
+	const numEvents = 10
+
+	var (
+		inFlight     atomic.Int32
+		maxInFlight  atomic.Int32
+		totalDecodes atomic.Int32
+	)
+
+	codecHandler := converter.NewPayloadCodecHTTPHandler(testPrefixCodec{})
+	httpSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cur := inFlight.Add(1)
+		recordMaxAtomic(&maxInFlight, cur)
+		totalDecodes.Add(1)
+		time.Sleep(5 * time.Millisecond)
+		defer inFlight.Add(-1)
+		codecHandler.ServeHTTP(w, r)
+	}))
+	defer httpSrv.Close()
+
+	grpcAddr := startFakeWorkflowGRPCServer(t, &fakeWorkflowServiceServer{
+		historyEvents: makeEncodedHistoryEvents(t, numEvents),
+	})
+
+	builder := &cliext.ClientOptionsBuilder{
+		CommonOptions: cliext.CommonOptions{DisableConfigFile: true, DisableConfigEnv: true},
+		ClientOptions: cliext.ClientOptions{
+			Address:          grpcAddr,
+			Namespace:        "test-ns",
+			CodecEndpoint:    httpSrv.URL,
+			CodecConcurrency: 1,
+		},
+	}
+	opts, err := builder.Build(t.Context())
+	require.NoError(t, err)
+
+	dialOpts := append(opts.ConnectionOptions.DialOptions, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	conn, err := grpc.NewClient(grpcAddr, dialOpts...)
+	require.NoError(t, err)
+	defer conn.Close()
+
+	wfClient := workflowservice.NewWorkflowServiceClient(conn)
+	resp, err := wfClient.GetWorkflowExecutionHistory(t.Context(), &workflowservice.GetWorkflowExecutionHistoryRequest{
+		Namespace: "test-ns",
+	})
+	require.NoError(t, err)
+
+	assert.Equal(t, int32(numEvents), totalDecodes.Load())
+	assert.Equal(t, int32(1), maxInFlight.Load(), "expected sequential decoding when CodecConcurrency=1")
+	require.Len(t, resp.GetHistory().GetEvents(), numEvents)
+	for i, ev := range resp.GetHistory().GetEvents() {
+		payloads := ev.GetActivityTaskCompletedEventAttributes().GetResult().GetPayloads()
+		require.Len(t, payloads, 1)
+		assert.Equal(t, fmt.Sprintf(`"event-%d"`, i), string(payloads[0].Data))
+	}
+}
+
+func TestClientOptionsBuilder_RemoteCodec_InvalidConcurrency(t *testing.T) {
+	t.Run("negative concurrency", func(t *testing.T) {
+		builder := &cliext.ClientOptionsBuilder{
+			CommonOptions: cliext.CommonOptions{DisableConfigFile: true, DisableConfigEnv: true},
+			ClientOptions: cliext.ClientOptions{
+				Address:          "localhost:7233",
+				Namespace:        "default",
+				CodecEndpoint:    "http://localhost:8080",
+				CodecConcurrency: -1,
+			},
+		}
+		_, err := builder.Build(t.Context())
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "invalid codec concurrency")
+	})
+
+	t.Run("explicit zero via flag", func(t *testing.T) {
+		var clientOpts cliext.ClientOptions
+		fs := pflag.NewFlagSet("test", pflag.ContinueOnError)
+		clientOpts.BuildFlags(fs)
+		require.NoError(t, fs.Parse([]string{"--codec-endpoint", "http://localhost:8080", "--codec-concurrency", "0"}))
+
+		builder := &cliext.ClientOptionsBuilder{
+			CommonOptions: cliext.CommonOptions{DisableConfigFile: true, DisableConfigEnv: true},
+			ClientOptions: clientOpts,
+		}
+		_, err := builder.Build(t.Context())
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "invalid codec concurrency")
+	})
+}
+
+func TestClientOptionsBuilder_RemoteCodec_SequentialOutboundAndInboundError(t *testing.T) {
+	t.Run("outbound encoding remains sequential", func(t *testing.T) {
+		var (
+			inFlight     atomic.Int32
+			maxInFlight  atomic.Int32
+			totalEncodes atomic.Int32
+		)
+
+		codecHandler := converter.NewPayloadCodecHTTPHandler(testPrefixCodec{})
+		httpSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			cur := inFlight.Add(1)
+			recordMaxAtomic(&maxInFlight, cur)
+			totalEncodes.Add(1)
+			time.Sleep(5 * time.Millisecond)
+			defer inFlight.Add(-1)
+			codecHandler.ServeHTTP(w, r)
+		}))
+		defer httpSrv.Close()
+
+		fakeSrv := &fakeWorkflowServiceServer{}
+		grpcAddr := startFakeWorkflowGRPCServer(t, fakeSrv)
+
+		builder := &cliext.ClientOptionsBuilder{
+			CommonOptions: cliext.CommonOptions{DisableConfigFile: true, DisableConfigEnv: true},
+			ClientOptions: cliext.ClientOptions{
+				Address:       grpcAddr,
+				Namespace:     "test-ns",
+				CodecEndpoint: httpSrv.URL,
+			},
+		}
+		opts, err := builder.Build(t.Context())
+		require.NoError(t, err)
+
+		dialOpts := append(opts.ConnectionOptions.DialOptions, grpc.WithTransportCredentials(insecure.NewCredentials()))
+		conn, err := grpc.NewClient(grpcAddr, dialOpts...)
+		require.NoError(t, err)
+		defer conn.Close()
+
+		wfClient := workflowservice.NewWorkflowServiceClient(conn)
+		_, err = wfClient.StartWorkflowExecution(t.Context(), &workflowservice.StartWorkflowExecutionRequest{
+			Namespace: "test-ns",
+			Input: &commonpb.Payloads{Payloads: []*commonpb.Payload{
+				{Metadata: map[string][]byte{"encoding": []byte("json/plain")}, Data: []byte(`"in"`)},
+			}},
+			Memo: &commonpb.Memo{Fields: map[string]*commonpb.Payload{
+				"m1": {Metadata: map[string][]byte{"encoding": []byte("json/plain")}, Data: []byte(`"memo"`)},
+			}},
+			Header: &commonpb.Header{Fields: map[string]*commonpb.Payload{
+				"h1": {Metadata: map[string][]byte{"encoding": []byte("json/plain")}, Data: []byte(`"hdr"`)},
+			}},
+		})
+		require.NoError(t, err)
+		assert.Equal(t, int32(3), totalEncodes.Load())
+		assert.Equal(t, int32(1), maxInFlight.Load(), "outbound encoding should remain sequential")
+
+		fakeSrv.mu.Lock()
+		req := fakeSrv.lastStartReq
+		fakeSrv.mu.Unlock()
+		require.NotNil(t, req)
+		assert.Equal(t, "binary/prefixed", string(req.GetInput().GetPayloads()[0].Metadata["encoding"]))
+		assert.Equal(t, "binary/prefixed", string(req.GetMemo().GetFields()["m1"].Metadata["encoding"]))
+		assert.Equal(t, "binary/prefixed", string(req.GetHeader().GetFields()["h1"].Metadata["encoding"]))
+	})
+
+	t.Run("inbound decode error propagates cleanly", func(t *testing.T) {
+		var callCount atomic.Int32
+		codecHandler := converter.NewPayloadCodecHTTPHandler(testPrefixCodec{})
+		httpSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if callCount.Add(1) == 5 {
+				http.Error(w, "codec failure", http.StatusInternalServerError)
+				return
+			}
+			codecHandler.ServeHTTP(w, r)
+		}))
+		defer httpSrv.Close()
+
+		grpcAddr := startFakeWorkflowGRPCServer(t, &fakeWorkflowServiceServer{
+			historyEvents: makeEncodedHistoryEvents(t, 20),
+		})
+
+		builder := &cliext.ClientOptionsBuilder{
+			CommonOptions: cliext.CommonOptions{DisableConfigFile: true, DisableConfigEnv: true},
+			ClientOptions: cliext.ClientOptions{
+				Address:       grpcAddr,
+				Namespace:     "test-ns",
+				CodecEndpoint: httpSrv.URL,
+			},
+		}
+		opts, err := builder.Build(t.Context())
+		require.NoError(t, err)
+
+		dialOpts := append(opts.ConnectionOptions.DialOptions, grpc.WithTransportCredentials(insecure.NewCredentials()))
+		conn, err := grpc.NewClient(grpcAddr, dialOpts...)
+		require.NoError(t, err)
+		defer conn.Close()
+
+		wfClient := workflowservice.NewWorkflowServiceClient(conn)
+		_, err = wfClient.GetWorkflowExecutionHistory(t.Context(), &workflowservice.GetWorkflowExecutionHistoryRequest{
+			Namespace: "test-ns",
+		})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "codec failure")
+	})
 }

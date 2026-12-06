@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"strings"
 
+	commonpb "go.temporal.io/api/common/v1"
+	"go.temporal.io/api/proxy"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/contrib/envconfig"
 	"go.temporal.io/sdk/converter"
@@ -16,6 +18,10 @@ import (
 
 // addressNamespaceTemplate is the placeholder in addresses that gets replaced with the namespace.
 const addressNamespaceTemplate = "${namespace}"
+
+// defaultCodecConcurrencyLimit is the default maximum number of concurrent
+// inbound requests to a remote payload codec server while visiting a gRPC response.
+const defaultCodecConcurrencyLimit = 16
 
 // ClientOptionsBuilder contains options for building SDK client.Options.
 type ClientOptionsBuilder struct {
@@ -258,12 +264,17 @@ func (b *ClientOptionsBuilder) Build(ctx context.Context) (client.Options, error
 		if err != nil {
 			return client.Options{}, fmt.Errorf("invalid codec headers: %w", err)
 		}
+		codecConcurrency, err := resolveCodecConcurrency(cfg)
+		if err != nil {
+			return client.Options{}, err
+		}
 		payloadCodec := newRemotePayloadCodec(
-			profile.Namespace, profile.Codec.Endpoint, profile.Codec.Auth, codecHeaders)
-		interceptor, err := converter.NewPayloadCodecGRPCClientInterceptor(
-			converter.PayloadCodecGRPCClientInterceptorOptions{
-				Codecs: []converter.PayloadCodec{payloadCodec},
-			})
+			profile.Namespace, profile.Codec.Endpoint, profile.Codec.Auth, codecHeaders, codecConcurrency)
+		interceptor, err := newPayloadCodecGRPCClientInterceptor(payloadCodecInterceptorOptions{
+			codec:                    payloadCodec,
+			outboundConcurrencyLimit: 0,
+			inboundConcurrencyLimit:  codecConcurrency,
+		})
 		if err != nil {
 			return client.Options{}, fmt.Errorf("failed creating payload codec interceptor: %w", err)
 		}
@@ -293,6 +304,46 @@ func parseKeyValuePairs(pairs []string) (map[string]string, error) {
 	return result, nil
 }
 
+func resolveCodecConcurrency(cfg ClientOptions) (int, error) {
+	if cfg.CodecConcurrency < 0 {
+		return 0, fmt.Errorf("invalid codec concurrency %d: must be >= 1", cfg.CodecConcurrency)
+	}
+	if cfg.CodecConcurrency == 0 {
+		if cfg.FlagSet != nil && cfg.FlagSet.Changed("codec-concurrency") {
+			return 0, fmt.Errorf("invalid codec concurrency 0: must be >= 1")
+		}
+		return defaultCodecConcurrencyLimit, nil
+	}
+	return cfg.CodecConcurrency, nil
+}
+
+type payloadCodecInterceptorOptions struct {
+	codec                    converter.PayloadCodec
+	outboundConcurrencyLimit int
+	inboundConcurrencyLimit  int
+}
+
+func newPayloadCodecGRPCClientInterceptor(
+	opts payloadCodecInterceptorOptions,
+) (grpc.UnaryClientInterceptor, error) {
+	return proxy.NewPayloadVisitorInterceptor(proxy.PayloadVisitorInterceptorOptions{
+		Outbound: &proxy.VisitPayloadsOptions{
+			Visitor: func(_ *proxy.VisitPayloadsContext, payloads []*commonpb.Payload) ([]*commonpb.Payload, error) {
+				return opts.codec.Encode(payloads)
+			},
+			SkipSearchAttributes: true,
+			ConcurrencyLimit:     opts.outboundConcurrencyLimit,
+		},
+		Inbound: &proxy.VisitPayloadsOptions{
+			Visitor: func(_ *proxy.VisitPayloadsContext, payloads []*commonpb.Payload) ([]*commonpb.Payload, error) {
+				return opts.codec.Decode(payloads)
+			},
+			SkipSearchAttributes: true,
+			ConcurrencyLimit:     opts.inboundConcurrencyLimit,
+		},
+	})
+}
+
 // newRemotePayloadCodec constructs a remote payload codec from the configured endpoint,
 // auth, and headers. The returned codec can be used both inside a gRPC interceptor and
 // to decode payloads nested inside opaque proto bytes (e.g. system Nexus operation inputs).
@@ -301,11 +352,21 @@ func newRemotePayloadCodec(
 	codecEndpoint string,
 	codecAuth string,
 	codecHeaders map[string]string,
+	maxIdleConnsPerHost int,
 ) converter.PayloadCodec {
 	codecEndpoint = strings.ReplaceAll(codecEndpoint, "{namespace}", namespace)
+	var httpClient http.Client
+	if maxIdleConnsPerHost > 0 {
+		if defaultTransport, ok := http.DefaultTransport.(*http.Transport); ok {
+			transport := defaultTransport.Clone()
+			transport.MaxIdleConnsPerHost = maxIdleConnsPerHost
+			httpClient.Transport = transport
+		}
+	}
 	return converter.NewRemotePayloadCodec(
 		converter.RemotePayloadCodecOptions{
 			Endpoint: codecEndpoint,
+			Client:   httpClient,
 			ModifyRequest: func(req *http.Request) error {
 				req.Header.Set("X-Namespace", namespace)
 				for headerName, headerValue := range codecHeaders {
