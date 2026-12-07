@@ -271,13 +271,15 @@ unknown = "delete me"
 	h.NotContains(res.Stdout.String(), "my-namespace")
 
 	// Check the raw TOML for fields we don't recognize but should preserve
+	// Note that this breanch is using envconfig 1.0.2 so we expect the tls
+	// section to be empty already
 	raw := readRawTOML(f.Name(), h)
 	h.Equal(map[string]any{
 		"profile": map[string]any{
 			"foo": map[string]any{
 				"address":         "my-address",
 				"some_future_key": "some future value not handled",
-				"tls":             map[string]any{"unknown": "delete me"},
+				"tls":             map[string]any{},
 				"oauth":           map[string]any{},
 			},
 			"bar": map[string]any{},
