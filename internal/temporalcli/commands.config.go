@@ -35,7 +35,7 @@ func (c *TemporalConfigDeleteCommand) run(cctx *CommandContext, _ []string) erro
 	}
 
 	// TLS has special meaning; in addition to holding subfields for more specific configuration, the presence
-	// of the TLS map is treated as a boolean value controllign whether TLS is enabled at all. Since we support
+	// of the TLS map is treated as a boolean value controlling whether TLS is enabled at all. Since we support
 	// unsetting it via `temporal config delete --prop tls`, we need to ensure there's no additional fields that
 	// would keep the map in the file
 	if c.Prop == "tls" {
