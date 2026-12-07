@@ -369,15 +369,14 @@ func newRemotePayloadCodec(
 	codecEndpoint string,
 	codecAuth string,
 	codecHeaders map[string]string,
-	maxConnsPerHost int,
+	maxIdleConnsPerHost int,
 ) converter.PayloadCodec {
 	codecEndpoint = strings.ReplaceAll(codecEndpoint, "{namespace}", namespace)
 	var httpClient http.Client
-	if maxConnsPerHost > 0 {
+	if maxIdleConnsPerHost > 0 {
 		if defaultTransport, ok := http.DefaultTransport.(*http.Transport); ok {
 			transport := defaultTransport.Clone()
-			transport.MaxIdleConnsPerHost = maxConnsPerHost
-			transport.MaxConnsPerHost = maxConnsPerHost
+			transport.MaxIdleConnsPerHost = maxIdleConnsPerHost
 			httpClient.Transport = transport
 		}
 	}

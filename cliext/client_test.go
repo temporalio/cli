@@ -485,7 +485,7 @@ func TestClientOptionsBuilder_RemoteCodec_ConcurrentInboundDecode(t *testing.T) 
 	assert.LessOrEqual(t, maxInFlight.Load(), int32(expectedMaxConns), "expected concurrency bounded to default limit")
 
 	// Verify keep-alive connection pooling reused connections across waves.
-	assert.LessOrEqual(t, newTCPConns.Load(), int32(expectedMaxConns), "expected HTTP connections to be pooled and reused")
+	assert.Less(t, newTCPConns.Load(), int32(numEvents), "expected HTTP connections to be pooled and reused")
 
 	// Verify every single event decoded accurately in exact order.
 	require.Len(t, resp.GetHistory().GetEvents(), numEvents)
@@ -903,5 +903,70 @@ func TestClientOptionsBuilder_RemoteCodec_LimitEnforcedAcrossConcurrentRPCs(t *t
 
 		close(releaseFirst)
 		require.NoError(t, <-rpc1Done)
+	})
+
+	t.Run("outbound encode is not blocked by inbound concurrency limit", func(t *testing.T) {
+		decodeEntered := make(chan struct{})
+		releaseDecode := make(chan struct{})
+		var decodeOnce sync.Once
+
+		codecHandler := converter.NewPayloadCodecHTTPHandler(testPrefixCodec{})
+		httpSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/decode" {
+				decodeOnce.Do(func() {
+					close(decodeEntered)
+					<-releaseDecode
+				})
+			}
+			codecHandler.ServeHTTP(w, r)
+		}))
+		defer httpSrv.Close()
+
+		grpcAddr := startFakeWorkflowGRPCServer(t, &fakeWorkflowServiceServer{
+			historyEvents: makeEncodedHistoryEvents(t, 1),
+		})
+
+		builder := &cliext.ClientOptionsBuilder{
+			CommonOptions: cliext.CommonOptions{DisableConfigFile: true, DisableConfigEnv: true},
+			ClientOptions: cliext.ClientOptions{
+				Address:          grpcAddr,
+				Namespace:        "test-ns",
+				CodecEndpoint:    httpSrv.URL,
+				CodecConcurrency: 1,
+			},
+		}
+		opts, err := builder.Build(t.Context())
+		require.NoError(t, err)
+
+		dialOpts := append(opts.ConnectionOptions.DialOptions, grpc.WithTransportCredentials(insecure.NewCredentials()))
+		conn, err := grpc.NewClient(grpcAddr, dialOpts...)
+		require.NoError(t, err)
+		defer conn.Close()
+
+		wfClient := workflowservice.NewWorkflowServiceClient(conn)
+
+		// Occupy the sole inbound decode slot.
+		decodeDone := make(chan error, 1)
+		go func() {
+			_, callErr := wfClient.GetWorkflowExecutionHistory(t.Context(), &workflowservice.GetWorkflowExecutionHistoryRequest{
+				Namespace: "test-ns",
+			})
+			decodeDone <- callErr
+		}()
+		<-decodeEntered
+
+		// Outbound /encode on the same client must NOT be blocked by CodecConcurrency=1.
+		encodeCtx, cancelEncode := context.WithTimeout(t.Context(), 2*time.Second)
+		defer cancelEncode()
+		_, err = wfClient.StartWorkflowExecution(encodeCtx, &workflowservice.StartWorkflowExecutionRequest{
+			Namespace: "test-ns",
+			Input: &commonpb.Payloads{Payloads: []*commonpb.Payload{
+				{Metadata: map[string][]byte{"encoding": []byte("json/plain")}, Data: []byte(`"payload"`)},
+			}},
+		})
+		require.NoError(t, err, "outbound /encode should not be blocked by inbound concurrency limit")
+
+		close(releaseDecode)
+		require.NoError(t, <-decodeDone)
 	})
 }
