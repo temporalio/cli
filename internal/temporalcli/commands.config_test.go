@@ -246,6 +246,7 @@ namespace = "my-namespace"
 some_future_key = "some future value not handled"
  
 [profile.foo.tls]
+unknown = "delete me"
 
 [profile.foo.oauth]
 
@@ -276,7 +277,31 @@ some_future_key = "some future value not handled"
 			"foo": map[string]any{
 				"address":         "my-address",
 				"some_future_key": "some future value not handled",
-				"tls":             map[string]any{},
+				"tls":             map[string]any{"unknown": "delete me"},
+				"oauth":           map[string]any{},
+			},
+			"bar": map[string]any{},
+		},
+	}, raw)
+
+	// Delete TLS and confirm extra fields are gone too
+	// check before hand to make sure we don't miss casing changes followed by something breaking
+	res = h.Execute("config", "get")
+	h.NoError(res.Err)
+	h.Contains(res.Stdout.String(), "tls")
+	res = h.Execute("config", "delete", "--prop", "tls")
+	h.NoError(res.Err)
+	res = h.Execute("config", "get")
+	h.NoError(res.Err)
+	h.NotContains(res.Stdout.String(), "tls")
+
+	// Verify tls is entirely gone from the config
+	raw = readRawTOML(f.Name(), h)
+	h.Equal(map[string]any{
+		"profile": map[string]any{
+			"foo": map[string]any{
+				"address":         "my-address",
+				"some_future_key": "some future value not handled",
 				"oauth":           map[string]any{},
 			},
 			"bar": map[string]any{},
