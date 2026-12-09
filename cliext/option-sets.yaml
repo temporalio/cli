@@ -66,6 +66,9 @@ option-sets:
           - jsonl
           - none
         default: text
+      - name: omit-headers
+        type: bool
+        description: Omit column headers in text tables.
       - name: time-format
         type: string-enum
         description: Time format.
