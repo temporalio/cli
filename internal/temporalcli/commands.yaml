@@ -1130,8 +1130,8 @@ commands:
         Temporal Deployment commands enable operations on Worker Deployments
         that simplify versioning and management of workers,
         such as describe, list, delete, and also operations that refer to Worker
-        Deployment Versions within them, such as describe-version,
-        delete-version, set-current-version, or set-ramping-version.
+        Deployment Versions within them, such as version describe,
+        version delete, set-current-version, or set-ramping-version.
       keywords:
         - worker deployment
         - worker deployment create
@@ -1161,10 +1161,11 @@ commands:
       Worker Deployments are lazily created the first time a Worker polls the
       Temporal Server and specifies a VersionOverride. However, if you need to
       pre-define a compute configuration (for instance to set up a serverless
-      Worker), you need to call `temporal worker deployment create-version` and
-      pass in the name of the Worker Deployment. The `temporal worker
-      deployment create` command allows you to pre-define a Worker Deployment
-      so that calls to `temporal worker deployment create-version` will
+      Worker), you need to call a `temporal worker deployment version
+      compute-config` create command, such as `temporal worker deployment
+      version compute-config aws-lambda create`, and pass in the name of the
+      Worker Deployment. The `temporal worker deployment create` command
+      allows you to pre-define a Worker Deployment so that those calls will
       succeed.
 
       If a Worker Deployment with the supplied name already exists, this
@@ -1234,6 +1235,8 @@ commands:
 
   - name: temporal worker deployment create-version
     summary: Create a new Worker Deployment Version
+    deprecated: true
+    deprecation-message: Use `temporal worker deployment version compute-config` instead.
     description: |
 
       Create a new Worker Deployment Version:
@@ -1428,6 +1431,8 @@ commands:
 
   - name: temporal worker deployment describe-version
     summary: Show properties of a Worker Deployment Version
+    deprecated: true
+    deprecation-message: Use `temporal worker deployment version describe` instead.
     description: |
       Describe properties of a Worker Deployment Version, such as the task
       queues polled by workers in this Deployment Version, or drainage
@@ -1455,6 +1460,8 @@ commands:
 
   - name: temporal worker deployment delete-version
     summary: Delete a Worker Deployment Version
+    deprecated: true
+    deprecation-message: Use `temporal worker deployment version delete` instead.
     description: |
       Remove a Worker Deployment Version given its fully-qualified identifier.
       This is rarely needed during normal operation
@@ -1608,9 +1615,9 @@ commands:
           --metadata foo=true
       ```
 
-      The current metadata is also returned with `describe-version`:
+      The current metadata is also returned with `version describe`:
       ```
-       temporal worker deployment describe-version \
+       temporal worker deployment version describe \
           --deployment-name YourDeploymentName --build-id YourBuildID \
       ```
     option-sets:
@@ -1631,6 +1638,8 @@ commands:
 
   - name: temporal worker deployment update-version-compute-config
     summary: Update compute configuration for a Version
+    deprecated: true
+    deprecation-message: Use `temporal worker deployment version compute-config` instead.
     description: |
       Update compute configuration associated with a Worker Deployment
       Version.
