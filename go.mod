@@ -16,9 +16,9 @@ require (
 	github.com/spf13/pflag v1.0.10
 	github.com/stretchr/testify v1.12.1
 	github.com/temporalio/cli/cliext v0.0.0
-	github.com/temporalio/ui-server/v2 v2.58.1
+	github.com/temporalio/ui-server/v2 v2.59.0
 	go.temporal.io/api v1.64.4
-	go.temporal.io/sdk v1.52.1-0.20261202231524-20e9cbc2994f
+	go.temporal.io/sdk v1.53.0
 	go.temporal.io/sdk/contrib/envconfig v1.1.0
 	go.temporal.io/server v1.33.0-168.3
 	golang.org/x/exp v0.0.0-20260611194520-c48552f49976
