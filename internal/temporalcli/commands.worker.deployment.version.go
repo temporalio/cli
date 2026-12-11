@@ -120,7 +120,7 @@ func (c *TemporalWorkerDeploymentVersionComputeConfigDescribeCommand) run(cctx *
 		sg := described.ScalingGroups[key]
 		card := scalingGroupCard{ScalingGroup: key}
 		if sg.Provider != nil {
-			card.Provider = sg.Provider.Type
+			card.Provider = sg.Provider.summary()
 		}
 		if sg.Scaler != nil {
 			card.Scaler = scalerSummary(sg.Scaler)
@@ -417,8 +417,83 @@ type formattedComputeConfigDescription struct {
 }
 
 type formattedScalingGroupDescription struct {
-	Provider *formattedComputeConfigProvider `json:"provider,omitempty"`
-	Scaler   *formattedScalerDescription     `json:"scaler,omitempty"`
+	Provider *formattedProviderDescription `json:"provider,omitempty"`
+	Scaler   *formattedScalerDescription   `json:"scaler,omitempty"`
+}
+
+type formattedProviderDescription struct {
+	Type             string `json:"type"`
+	FunctionArn      string `json:"functionArn,omitempty"`
+	AssumeRoleArn    string `json:"assumeRoleArn,omitempty"`
+	EndpointArn      string `json:"endpointArn,omitempty"`
+	Project          string `json:"project,omitempty"`
+	WorkerPoolRegion string `json:"workerPoolRegion,omitempty"`
+	WorkerPool       string `json:"workerPool,omitempty"`
+	ServiceAccount   string `json:"serviceAccount,omitempty"`
+	AppName          string `json:"appName,omitempty"`
+	FunctionName     string `json:"functionName,omitempty"`
+	Environment      string `json:"environment,omitempty"`
+	WorkspaceID      string `json:"workspaceId,omitempty"`
+	AppVersion       string `json:"appVersion,omitempty"`
+}
+
+func formatProviderDescription(p *computepb.ComputeProvider) *formattedProviderDescription {
+	desc := &formattedProviderDescription{Type: p.GetType()}
+	if p.GetDetails() == nil {
+		return desc
+	}
+	var payload map[string]any
+	if err := converter.GetDefaultDataConverter().FromPayload(p.GetDetails(), &payload); err != nil {
+		return desc
+	}
+	// Expose the configured resource identifiers. AWS external IDs are used for authentication.
+	switch desc.Type {
+	case awsLambdaProviderType:
+		desc.FunctionArn, _ = payload["arn"].(string)
+		desc.AssumeRoleArn, _ = payload["role"].(string)
+	case awsAgentcoreProviderType:
+		desc.EndpointArn, _ = payload["endpoint_arn"].(string)
+		desc.AssumeRoleArn, _ = payload["role"].(string)
+	case gcpCloudRunProviderType:
+		desc.Project, _ = payload["project"].(string)
+		desc.WorkerPoolRegion, _ = payload["region"].(string)
+		desc.WorkerPool, _ = payload["worker_pool"].(string)
+		desc.ServiceAccount, _ = payload["service_account"].(string)
+	case modalProviderType:
+		desc.AppName, _ = payload["app_name"].(string)
+		desc.FunctionName, _ = payload["function_name"].(string)
+		desc.Environment, _ = payload["environment"].(string)
+		desc.WorkspaceID, _ = payload["workspace_id"].(string)
+		desc.AppVersion, _ = payload["version"].(string)
+	}
+	return desc
+}
+
+// summary returns a provider's type followed by the details that are set, such
+// as "aws-lambda (function_arn=arn:aws:lambda:..., assume_role_arn=arn:aws:iam::...)".
+func (p *formattedProviderDescription) summary() string {
+	var parts []string
+	add := func(key, value string) {
+		if value != "" {
+			parts = append(parts, key+"="+value)
+		}
+	}
+	add("function_arn", p.FunctionArn)
+	add("endpoint_arn", p.EndpointArn)
+	add("assume_role_arn", p.AssumeRoleArn)
+	add("project", p.Project)
+	add("worker_pool_region", p.WorkerPoolRegion)
+	add("worker_pool", p.WorkerPool)
+	add("service_account", p.ServiceAccount)
+	add("app_name", p.AppName)
+	add("function_name", p.FunctionName)
+	add("environment", p.Environment)
+	add("workspace_id", p.WorkspaceID)
+	add("app_version", p.AppVersion)
+	if len(parts) == 0 {
+		return p.Type
+	}
+	return p.Type + " (" + strings.Join(parts, ", ") + ")"
 }
 
 type formattedScalerDescription struct {
@@ -445,7 +520,7 @@ func formatComputeConfigDescription(cc *computepb.ComputeConfig) formattedComput
 	for name, msgSG := range cc.GetScalingGroups() {
 		var sg formattedScalingGroupDescription
 		if p := msgSG.GetProvider(); p != nil {
-			sg.Provider = &formattedComputeConfigProvider{Type: p.GetType()}
+			sg.Provider = formatProviderDescription(p)
 		}
 		if s := msgSG.GetScaler(); s != nil {
 			sg.Scaler = &formattedScalerDescription{Type: s.GetType()}
@@ -458,12 +533,12 @@ func formatComputeConfigDescription(cc *computepb.ComputeConfig) formattedComput
 }
 
 // scalerSummary returns a scaler's type followed by the settings that are set,
-// such as "no-sync (scale_up_backlog_threshold 2, max_worker_lifetime_ms 300000)".
+// such as "no-sync (scale_up_backlog_threshold=2, max_worker_lifetime_ms=300000)".
 func scalerSummary(fs *formattedScalerDescription) string {
 	var parts []string
 	addInt := func(key string, v *int64) {
 		if v != nil {
-			parts = append(parts, fmt.Sprintf("%s %d", key, *v))
+			parts = append(parts, fmt.Sprintf("%s=%d", key, *v))
 		}
 	}
 	addInt("scale_up_backlog_threshold", fs.ScaleUpBacklogThreshold)
@@ -471,7 +546,7 @@ func scalerSummary(fs *formattedScalerDescription) string {
 	addInt("max_worker_lifetime_ms", fs.MaxWorkerLifetimeMs)
 	addInt("metrics_poll_interval_ms", fs.MetricsPollIntervalMs)
 	if v := fs.ScaleUpDispatchRateEpsilon; v != nil {
-		parts = append(parts, "scale_up_dispatch_rate_epsilon "+strconv.FormatFloat(*v, 'g', -1, 64))
+		parts = append(parts, "scale_up_dispatch_rate_epsilon="+strconv.FormatFloat(*v, 'g', -1, 64))
 	}
 	addInt("scale_up_dispatch_rate_epsilon_confirm_ms", fs.ScaleUpDispatchRateEpsilonConfirmMs)
 	addInt("suppress_scale_up_ms", fs.SuppressScaleUpMs)
@@ -481,7 +556,7 @@ func scalerSummary(fs *formattedScalerDescription) string {
 	addInt("max_instances", fs.MaxInstances)
 	addInt("initial_instances", fs.InitialInstances)
 	if v := fs.UtilizationTarget; v != nil {
-		parts = append(parts, "utilization_target "+strconv.FormatFloat(*v, 'g', -1, 64))
+		parts = append(parts, "utilization_target="+strconv.FormatFloat(*v, 'g', -1, 64))
 	}
 	addInt("scale_down_stabilization_ms", fs.ScaleDownStabilizationMs)
 	addInt("scale_up_cooldown_ms", fs.ScaleUpCooldownMs)
