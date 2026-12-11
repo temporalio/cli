@@ -2,8 +2,10 @@ package printer_test
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"os/exec"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -178,5 +180,32 @@ func TestPrinter_NoPanicIfNoStdout(t *testing.T) {
 	}
 	if state.ExitCode() != 0 {
 		t.Fatalf("Error running command; exit code = %d", state.ExitCode())
+	}
+}
+
+type rowIterator func() (any, error)
+
+func (f rowIterator) Next() (any, error) { return f() }
+
+func TestPrinter_OmitStreamingTableHeaders(t *testing.T) {
+	type row struct{ Name string }
+	for _, omit := range []bool{false, true} {
+		var buf bytes.Buffer
+		p := printer.Printer{Output: &buf, OmitTableHeaders: omit, TableHeaderColorer: fmt.Sprintf}
+		called := false
+		next := rowIterator(func() (any, error) {
+			if called {
+				return nil, nil
+			}
+			called = true
+			return row{Name: "entry"}, nil
+		})
+		require.NoError(t, p.PrintStructuredTableIter(reflect.TypeFor[row](), next,
+			printer.StructuredOptions{Table: &printer.TableOptions{}}))
+		want := "  Name\n  entry\n"
+		if omit {
+			want = "  entry\n"
+		}
+		require.Equal(t, want, buf.String())
 	}
 }

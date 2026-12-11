@@ -22,6 +22,7 @@ type CommonOptions struct {
 	LogLevel                FlagStringEnum
 	LogFormat               FlagStringEnum
 	Output                  FlagStringEnum
+	OmitHeaders             bool
 	TimeFormat              FlagStringEnum
 	Color                   FlagStringEnum
 	NoJsonShorthandPayloads bool
@@ -48,6 +49,7 @@ func (v *CommonOptions) BuildFlags(f *pflag.FlagSet) {
 	f.Var(&v.LogFormat, "log-format", "Log format. Accepted values: text, json.")
 	v.Output = NewFlagStringEnum([]string{"text", "json", "jsonl", "none"}, "text")
 	f.VarP(&v.Output, "output", "o", "Non-logging data output format. Accepted values: text, json, jsonl, none.")
+	f.BoolVar(&v.OmitHeaders, "omit-headers", false, "Omit column headers in text tables.")
 	v.TimeFormat = NewFlagStringEnum([]string{"relative", "iso", "raw"}, "relative")
 	f.Var(&v.TimeFormat, "time-format", "Time format. Accepted values: relative, iso, raw.")
 	v.Color = NewFlagStringEnum([]string{"always", "never", "auto"}, "auto")
