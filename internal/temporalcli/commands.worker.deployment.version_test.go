@@ -265,7 +265,7 @@ func (s *SharedServerSuite) TestComputeConfig_Describe() {
 	s.ContainsOnSameLine(cards[1], "ScalingGroup", "aws-us-west-2-ac")
 	s.ContainsOnSameLine(cards[1], "RegionId", "aws-us-west-2")
 	s.ContainsOnSameLine(cards[1], "Scaler",
-		"no-sync (scale_up_backlog_threshold 2, max_worker_lifetime_ms 300000, scale_up_dispatch_rate_epsilon 0.05)")
+		"no-sync (scale_up_backlog_threshold=2, max_worker_lifetime_ms=300000, scale_up_dispatch_rate_epsilon=0.05)")
 
 	res = s.Execute(append(describeArgs, "-o", "json")...)
 	s.NoError(res.Err)
@@ -304,6 +304,72 @@ func (s *SharedServerSuite) TestComputeConfig_Describe() {
 	s.Empty(fake.takeUpdates())
 }
 
+func (s *SharedServerSuite) TestComputeConfig_Describe_ProviderDetails() {
+	fake := s.newFakeComputeConfigServer()
+	args := []string{
+		"worker", "deployment", "version", "compute-config", "describe",
+		"--address", s.Address(), "--deployment-name", uuid.NewString(), "--build-id", "build-1",
+	}
+	encode := func(fields map[string]string) *commonpb.Payload {
+		details, err := converter.GetDefaultDataConverter().ToPayload(fields)
+		s.NoError(err)
+		return details
+	}
+	for _, tc := range []struct {
+		provider string
+		details  *commonpb.Payload
+		summary  string
+		json     string
+	}{
+		{
+			"aws-lambda", encode(map[string]string{"arn": "function-arn", "role": "role-arn", "role_external_id": "external-id"}),
+			"aws-lambda (function_arn=function-arn, assume_role_arn=role-arn)",
+			`{"type":"aws-lambda","functionArn":"function-arn","assumeRoleArn":"role-arn"}`,
+		},
+		{
+			"aws-lambda", encode(map[string]string{"arn": "function-arn"}),
+			"aws-lambda (function_arn=function-arn)",
+			`{"type":"aws-lambda","functionArn":"function-arn"}`,
+		},
+		{
+			"aws-agentcore", encode(map[string]string{"endpoint_arn": "endpoint-arn", "role": "role-arn"}),
+			"aws-agentcore (endpoint_arn=endpoint-arn, assume_role_arn=role-arn)",
+			`{"type":"aws-agentcore","endpointArn":"endpoint-arn","assumeRoleArn":"role-arn"}`,
+		},
+		{
+			"gcp-cloud-run", encode(map[string]string{"project": "demo", "region": "us-east1", "worker_pool": "workers", "service_account": "worker@demo"}),
+			"gcp-cloud-run (project=demo, worker_pool_region=us-east1, worker_pool=workers, service_account=worker@demo)",
+			`{"type":"gcp-cloud-run","project":"demo","workerPoolRegion":"us-east1","workerPool":"workers","serviceAccount":"worker@demo"}`,
+		},
+		{
+			"modal-function", encode(map[string]string{"app_name": "app", "function_name": "worker", "environment": "dev", "workspace_id": "ws", "version": "0"}),
+			"modal-function (app_name=app, function_name=worker, environment=dev, workspace_id=ws, app_version=0)",
+			`{"type":"modal-function","appName":"app","functionName":"worker","environment":"dev","workspaceId":"ws","appVersion":"0"}`,
+		},
+		{
+			"custom", encode(map[string]string{"arn": "function-arn"}),
+			"custom", `{"type":"custom"}`,
+		},
+		{
+			"aws-lambda", &commonpb.Payload{Metadata: map[string][]byte{"encoding": []byte("json/plain")}, Data: []byte("{")},
+			"aws-lambda", `{"type":"aws-lambda"}`,
+		},
+	} {
+		fake.setComputeConfig(&computepb.ComputeConfig{ScalingGroups: map[string]*computepb.ComputeConfigScalingGroup{
+			"default": {Provider: &computepb.ComputeProvider{Type: tc.provider, Details: tc.details}},
+		}})
+		res := s.Execute(args...)
+		s.NoError(res.Err)
+		_, providerLine, found := strings.Cut(res.Stdout.String(), "Provider")
+		s.True(found)
+		s.Equal(tc.summary, strings.TrimSpace(providerLine))
+
+		res = s.Execute(append(args, "-o", "json")...)
+		s.NoError(res.Err)
+		s.JSONEq(`{"scalingGroups":{"default":{"provider":`+tc.json+`}}}`, res.Stdout.String())
+	}
+}
+
 func (s *SharedServerSuite) TestComputeConfig_Describe_RateBased() {
 	fake := s.newFakeComputeConfigServer()
 	details, err := converter.GetDefaultDataConverter().ToPayload(map[string]any{
@@ -336,8 +402,8 @@ func (s *SharedServerSuite) TestComputeConfig_Describe_RateBased() {
 	res := s.Execute(describeArgs...)
 	s.NoError(res.Err)
 	s.ContainsOnSameLine(res.Stdout.String(), "Scaler",
-		"rate-based (metrics_poll_interval_ms 45000, min_instances 1, max_instances 3, initial_instances 1, utilization_target 0.75, "+
-			"scale_down_stabilization_ms 300000, scale_up_cooldown_ms 5000, scale_down_cooldown_ms 30000)")
+		"rate-based (metrics_poll_interval_ms=45000, min_instances=1, max_instances=3, initial_instances=1, utilization_target=0.75, "+
+			"scale_down_stabilization_ms=300000, scale_up_cooldown_ms=5000, scale_down_cooldown_ms=30000)")
 
 	res = s.Execute(append(describeArgs, "-o", "json")...)
 	s.NoError(res.Err)

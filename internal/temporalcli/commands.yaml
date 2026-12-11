@@ -1970,8 +1970,8 @@ commands:
     summary: Show the compute configuration of a Version (Experimental)
     description: |
       Show the scaling groups in the compute configuration of a Worker
-      Deployment Version, with their region, compute provider, and scaler
-      settings:
+      Deployment Version, with their region, compute provider and its resource
+      details (such as a function ARN or worker pool), and scaler settings:
 
       ```
       temporal worker deployment version compute-config describe \
