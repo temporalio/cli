@@ -442,12 +442,23 @@ func (s *SharedServerSuite) TestTaskQueue_Describe_Simple_Legacy() {
 		"--legacy-mode",
 		"-o", "json",
 		"--address", s.Address(),
-		"--task-queue", s.Worker().Options.TaskQueue,
+		"--task-queue", s.Worker().Options.TaskQueue+"/nested",
 		"--partitions-legacy", "10",
 	)
 	s.NoError(res.Err)
 	s.NoError(json.Unmarshal(res.Stdout.Bytes(), &jsonOut))
-	s.GreaterOrEqual(10, len(jsonOut.TaskQueues))
+	s.Len(jsonOut.TaskQueues, 10)
+	for partition, taskQueue := range jsonOut.TaskQueues {
+		s.Equal(float64(partition), taskQueue["partition"])
+	}
+
+	res = s.Execute(
+		"task-queue", "describe",
+		"--legacy-mode",
+		"--address", s.Address(),
+		"--task-queue", "/_sys/queue/1",
+	)
+	s.ErrorContains(res.Err, "failed to parse task queue name: task queue family name cannot have prefix /_sys/ /_sys/queue/1")
 }
 
 func (s *SharedServerSuite) TestTaskQueue_Describe_VersioningInfo_Legacy() {

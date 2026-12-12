@@ -3,16 +3,17 @@ package temporalcli
 import (
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/fatih/color"
 	"github.com/temporalio/cli/internal/printer"
 	deploymentpb "go.temporal.io/api/deployment/v1"
 	"go.temporal.io/api/enums/v1"
+	"go.temporal.io/api/serviceerror"
 	"go.temporal.io/api/taskqueue/v1"
 	"go.temporal.io/api/workflowservice/v1"
 	"go.temporal.io/sdk/client"
-	"go.temporal.io/server/common/tqid"
 )
 
 const taskQueueUnversioned = "UNVERSIONED"
@@ -410,8 +411,10 @@ func (c *TemporalTaskQueueDescribeCommand) runLegacy(cctx *CommandContext, args 
 		return fmt.Errorf("unrecognized task queue type: %q", c.TaskQueueTypeLegacy.Value)
 	}
 
-	taskQueue, err := tqid.NewTaskQueueFamily(c.Parent.Namespace, c.TaskQueue)
-	if err != nil {
+	// Matching reserves this prefix for non-root partition RPC names.
+	const partitionPrefix = "/_sys/"
+	if strings.HasPrefix(c.TaskQueue, partitionPrefix) {
+		err := serviceerror.NewInvalidArgument("task queue family name cannot have prefix /_sys/ " + c.TaskQueue)
 		return fmt.Errorf("failed to parse task queue name: %w", err)
 	}
 	partitions := c.PartitionsLegacy
@@ -434,10 +437,14 @@ func (c *TemporalTaskQueueDescribeCommand) runLegacy(cctx *CommandContext, args 
 
 	// TODO: remove this when the server does partition fan-out
 	for p := 0; p < partitions; p++ {
+		partitionName := c.TaskQueue
+		if p > 0 {
+			partitionName = fmt.Sprintf("%s%s/%d", partitionPrefix, c.TaskQueue, p)
+		}
 		resp, err := cl.WorkflowService().DescribeTaskQueue(cctx, &workflowservice.DescribeTaskQueueRequest{
 			Namespace: c.Parent.Namespace,
 			TaskQueue: &taskqueue.TaskQueue{
-				Name: taskQueue.TaskQueue(taskQueueType).NormalPartition(p).RpcName(),
+				Name: partitionName,
 				Kind: enums.TASK_QUEUE_KIND_NORMAL,
 			},
 			TaskQueueType:          taskQueueType,
