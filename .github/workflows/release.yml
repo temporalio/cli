@@ -58,3 +58,70 @@ jobs:
           GIT_BRANCH: ${{ steps.branch.outputs.branch }}
           BUILD_PLATFORM: ${{ steps.platform.outputs.platform }}
           GO_VERSION: ${{ steps.go.outputs.go }}
+
+  # Adds the release to the version info service catalog, so a server can tell
+  # a CLI install which CLI release to get. A separate job, so a failed
+  # dispatch can be re-run without running GoReleaser again. The target repo
+  # comes from the VERSION_INFO_REPO variable; with no value, the job is skipped.
+  dispatch-vis:
+    name: Dispatch the CLI release to the version info service
+    needs: release
+    if: >-
+      vars.VERSION_INFO_REPO != '' &&
+      github.repository == 'temporalio/cli' &&
+      github.event_name == 'release' &&
+      !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check release version
+        id: version
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          VERSION="${TAG#v}"
+          if [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          else
+            echo "Skipping the version info dispatch for $TAG"
+          fi
+
+      - name: Checkout
+        if: steps.version.outputs.version != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        if: steps.version.outputs.version != ''
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: "go.mod"
+          check-latest: true
+          cache: true
+
+      - name: Generate token
+        id: token
+        if: steps.version.outputs.version != ''
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          app-id: ${{ secrets.TEMPORAL_CICD_APP_ID }}
+          private-key: ${{ secrets.TEMPORAL_CICD_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ vars.VERSION_INFO_REPO }}
+
+      - name: Dispatch the CLI release to the version info service
+        if: steps.version.outputs.version != ''
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+          RELEASE_TIME: ${{ github.event.release.published_at }}
+          VERSION_INFO_REPO: ${{ vars.VERSION_INFO_REPO }}
+        run: |
+          SERVER=$(go list -m -f '{{.Version}}' go.temporal.io/server)
+          UI=$(go list -m -f '{{.Version}}' github.com/temporalio/ui-server/v2)
+          echo "Dispatching CLI $VERSION (server ${SERVER#v}, UI ${UI#v}, released $RELEASE_TIME)"
+          gh workflow run cli-release.yml -R "temporalio/$VERSION_INFO_REPO" -r main \
+            -f version="$VERSION" \
+            -f release-time="$RELEASE_TIME" \
+            -f server-version="${SERVER#v}" \
+            -f ui-version="${UI#v}"
