@@ -1236,7 +1236,7 @@ commands:
   - name: temporal worker deployment create-version
     summary: Create a new Worker Deployment Version
     deprecated: true
-    deprecation-message: Use `temporal worker deployment version compute-config` instead.
+    deprecation-message: Use `temporal worker deployment version create` or `temporal worker deployment version compute-config <provider> create` instead.
     description: |
 
       Create a new Worker Deployment Version:
@@ -1639,7 +1639,7 @@ commands:
   - name: temporal worker deployment update-version-compute-config
     summary: Update compute configuration for a Version
     deprecated: true
-    deprecation-message: Use `temporal worker deployment version compute-config` instead.
+    deprecation-message: Use `temporal worker deployment version compute-config <provider> update` or `temporal worker deployment version compute-config remove` instead.
     description: |
       Update compute configuration associated with a Worker Deployment
       Version.
