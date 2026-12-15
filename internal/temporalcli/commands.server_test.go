@@ -2,8 +2,10 @@ package temporalcli_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -16,6 +18,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/temporalio/cli/internal/devserver"
+	"github.com/temporalio/cli/internal/temporalcli"
 	"go.temporal.io/api/operatorservice/v1"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/temporal"
@@ -96,6 +99,57 @@ func TestServer_StartDev_IPv6Unspecified(t *testing.T) {
 			"--metrics-port", strconv.Itoa(devserver.MustGetFreePort("::"))},
 		"[::]:"+port,
 	)
+}
+
+func TestServer_StartDev_UISettings(t *testing.T) {
+	h := NewCommandHarness(t)
+	defer h.Close()
+
+	uiPort := strconv.Itoa(devserver.MustGetFreePort("127.0.0.1"))
+	resCh := make(chan *CommandResult, 1)
+	go func() {
+		resCh <- h.Execute(
+			"server", "start-dev",
+			"-p", strconv.Itoa(devserver.MustGetFreePort("127.0.0.1")),
+			"--http-port", strconv.Itoa(devserver.MustGetFreePort("127.0.0.1")),
+			"--metrics-port", strconv.Itoa(devserver.MustGetFreePort("127.0.0.1")),
+			"--ui-port", uiPort,
+		)
+	}()
+
+	// The embedded UI names the dev server as a CLI install and leaves the
+	// upgrade badge off.
+	var settings struct {
+		NotifyOnNewVersion  bool
+		Distribution        string
+		DistributionVersion string
+	}
+	h.EventuallyWithT(func(t *assert.CollectT) {
+		select {
+		case res := <-resCh:
+			require.NoError(t, res.Err)
+			require.Fail(t, "got early server result")
+		default:
+		}
+		resp, err := http.Get("http://127.0.0.1:" + uiPort + "/api/v1/settings")
+		if !assert.NoError(t, err) {
+			return
+		}
+		defer resp.Body.Close()
+		assert.Equal(t, http.StatusOK, resp.StatusCode)
+		assert.NoError(t, json.NewDecoder(resp.Body).Decode(&settings))
+	}, 10*time.Second, 200*time.Millisecond)
+	h.Equal("cli", settings.Distribution)
+	h.Equal(temporalcli.Version, settings.DistributionVersion)
+	h.False(settings.NotifyOnNewVersion)
+
+	h.CancelContext()
+	select {
+	case <-time.After(20 * time.Second):
+		h.Fail("didn't cleanup after 20 seconds")
+	case res := <-resCh:
+		h.NoError(res.Err)
+	}
 }
 
 func startDevServerAndRunSimpleTest(t *testing.T, args []string, dialAddress string) {
