@@ -36,6 +36,8 @@ type Printer struct {
 	FormatTime func(time.Time) string
 	// Only used for non-JSON, defaults to color.Magenta
 	TableHeaderColorer Colorer
+	// Omit headers from both regular and streaming text tables.
+	OmitTableHeaders bool
 
 	listMode          bool
 	listModeFirstJSON bool // True until first JSON printed
@@ -178,7 +180,9 @@ func (p *Printer) PrintStructuredTableIter(
 	cols = adjustColsToOptions(cols, options)
 	// We're intentionally not calculating field lengths and only accepting them
 	// since this is streaming
-	p.printHeader(cols)
+	if !p.OmitTableHeaders && !options.Table.NoHeader {
+		p.printHeader(cols)
+	}
 	for {
 		v, err := iter.Next()
 		if v == nil || err != nil {
@@ -350,7 +354,7 @@ func adjustColsToOptions(cols []*col, options StructuredOptions) []*col {
 }
 
 func (p *Printer) printTable(options *TableOptions, cols []*col, rows []map[string]colVal) {
-	if !options.NoHeader {
+	if !p.OmitTableHeaders && !options.NoHeader {
 		p.printHeader(cols)
 	}
 	p.printRows(cols, rows)

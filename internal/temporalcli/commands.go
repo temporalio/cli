@@ -726,6 +726,7 @@ func (c *TemporalCommand) preRun(cctx *CommandContext) error {
 			JSON:                 cctx.JSONOutput,
 			JSONIndent:           jsonIndent,
 			JSONPayloadShorthand: !c.NoJsonShorthandPayloads,
+			OmitTableHeaders:     c.OmitHeaders,
 		}
 		switch c.TimeFormat.Value {
 		case "iso":
