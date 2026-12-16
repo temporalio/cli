@@ -5,9 +5,11 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"net"
 	"strconv"
 	"strings"
 	"sync"
+	"testing"
 	"time"
 
 	"github.com/google/uuid"
@@ -1526,4 +1528,97 @@ func (s *SharedServerSuite) TestWorkflow_Show_UserEndpointNexusOperationDoesNotT
 	out := res.Stdout.String()
 	s.Contains(out, "NexusOperationScheduled", "user-endpoint event type name should be preserved")
 	s.NotContains(out, "SignalWithStartWorkflowExecutionScheduled", "user-endpoint event must not pick up a system-op unwrapped name")
+}
+
+type capturePageSizeServer struct {
+	workflowservice.UnimplementedWorkflowServiceServer
+	mu                sync.Mutex
+	workflowPageSizes []int32
+	archivedPageSizes []int32
+	activityPageSizes []int32
+	nexusOpPageSizes  []int32
+}
+
+func (s *capturePageSizeServer) GetSystemInfo(
+	context.Context,
+	*workflowservice.GetSystemInfoRequest,
+) (*workflowservice.GetSystemInfoResponse, error) {
+	return &workflowservice.GetSystemInfoResponse{
+		Capabilities: &workflowservice.GetSystemInfoResponse_Capabilities{},
+	}, nil
+}
+
+func (s *capturePageSizeServer) ListWorkflowExecutions(
+	_ context.Context,
+	req *workflowservice.ListWorkflowExecutionsRequest,
+) (*workflowservice.ListWorkflowExecutionsResponse, error) {
+	s.mu.Lock()
+	s.workflowPageSizes = append(s.workflowPageSizes, req.GetPageSize())
+	s.mu.Unlock()
+	return &workflowservice.ListWorkflowExecutionsResponse{}, nil
+}
+
+func (s *capturePageSizeServer) ListArchivedWorkflowExecutions(
+	_ context.Context,
+	req *workflowservice.ListArchivedWorkflowExecutionsRequest,
+) (*workflowservice.ListArchivedWorkflowExecutionsResponse, error) {
+	s.mu.Lock()
+	s.archivedPageSizes = append(s.archivedPageSizes, req.GetPageSize())
+	s.mu.Unlock()
+	return &workflowservice.ListArchivedWorkflowExecutionsResponse{}, nil
+}
+
+func (s *capturePageSizeServer) ListActivityExecutions(
+	_ context.Context,
+	req *workflowservice.ListActivityExecutionsRequest,
+) (*workflowservice.ListActivityExecutionsResponse, error) {
+	s.mu.Lock()
+	s.activityPageSizes = append(s.activityPageSizes, req.GetPageSize())
+	s.mu.Unlock()
+	return &workflowservice.ListActivityExecutionsResponse{}, nil
+}
+
+func (s *capturePageSizeServer) ListNexusOperationExecutions(
+	_ context.Context,
+	req *workflowservice.ListNexusOperationExecutionsRequest,
+) (*workflowservice.ListNexusOperationExecutionsResponse, error) {
+	s.mu.Lock()
+	s.nexusOpPageSizes = append(s.nexusOpPageSizes, req.GetPageSize())
+	s.mu.Unlock()
+	return &workflowservice.ListNexusOperationExecutionsResponse{}, nil
+}
+
+func TestListCommands_LimitBoundsPageSize(t *testing.T) {
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	srv := grpc.NewServer()
+	capSrv := &capturePageSizeServer{}
+	workflowservice.RegisterWorkflowServiceServer(srv, capSrv)
+	go func() { _ = srv.Serve(lis) }()
+	t.Cleanup(srv.Stop)
+
+	h := NewCommandHarness(t)
+	addr := lis.Addr().String()
+
+	for _, tc := range []struct {
+		args []string
+	}{
+		{[]string{"workflow", "list", "--address", addr, "--limit", "3"}},
+		{[]string{"workflow", "list", "--address", addr, "--limit", "3", "--page-size", "10"}},
+		{[]string{"workflow", "list", "--address", addr, "--limit", "10", "--page-size", "4"}},
+		{[]string{"workflow", "list", "--address", addr}},
+		{[]string{"workflow", "list", "--address", addr, "--archived", "--limit", "5"}},
+		{[]string{"activity", "list", "--address", addr, "--limit", "3"}},
+		{[]string{"activity", "list", "--address", addr, "--limit", "3", "--page-size", "10"}},
+		{[]string{"nexus", "operation", "list", "--address", addr, "--limit", "3"}},
+		{[]string{"nexus", "operation", "list", "--address", addr, "--limit", "3", "--page-size", "10"}},
+	} {
+		res := h.Execute(tc.args...)
+		require.NoError(t, res.Err, "args: %v", tc.args)
+	}
+
+	require.Equal(t, []int32{3, 3, 4, 0}, capSrv.workflowPageSizes)
+	require.Equal(t, []int32{5}, capSrv.archivedPageSizes)
+	require.Equal(t, []int32{3, 3}, capSrv.activityPageSizes)
+	require.Equal(t, []int32{3, 3}, capSrv.nexusOpPageSizes)
 }

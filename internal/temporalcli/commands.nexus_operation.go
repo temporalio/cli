@@ -419,9 +419,7 @@ func (c *TemporalNexusOperationListCommand) run(cctx *CommandContext, _ []string
 	}
 	defer cl.Close()
 
-	if c.Limit > 0 && c.Limit < c.PageSize {
-		c.PageSize = c.Limit
-	}
+	pageSize := effectiveListPageSize(c.Limit, c.PageSize)
 
 	cctx.Printer.StartList()
 	defer cctx.Printer.EndList()
@@ -431,7 +429,7 @@ func (c *TemporalNexusOperationListCommand) run(cctx *CommandContext, _ []string
 	for pageIndex := 0; ; pageIndex++ {
 		resp, err := cl.WorkflowService().ListNexusOperationExecutions(cctx, &workflowservice.ListNexusOperationExecutionsRequest{
 			Namespace:     c.Parent.Parent.Namespace,
-			PageSize:      int32(c.PageSize),
+			PageSize:      pageSize,
 			NextPageToken: nextPageToken,
 			Query:         c.Query,
 		})

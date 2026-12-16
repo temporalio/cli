@@ -508,9 +508,7 @@ func (c *TemporalActivityListCommand) run(cctx *CommandContext, args []string) e
 	}
 	defer cl.Close()
 
-	if c.Limit > 0 && c.Limit < c.PageSize {
-		c.PageSize = c.Limit
-	}
+	pageSize := effectiveListPageSize(c.Limit, c.PageSize)
 
 	cctx.Printer.StartList()
 	defer cctx.Printer.EndList()
@@ -520,7 +518,7 @@ func (c *TemporalActivityListCommand) run(cctx *CommandContext, args []string) e
 	for pageIndex := 0; ; pageIndex++ {
 		resp, err := cl.WorkflowService().ListActivityExecutions(cctx, &workflowservice.ListActivityExecutionsRequest{
 			Namespace:     c.Parent.Namespace,
-			PageSize:      int32(c.PageSize),
+			PageSize:      pageSize,
 			NextPageToken: nextPageToken,
 			Query:         c.Query,
 		})

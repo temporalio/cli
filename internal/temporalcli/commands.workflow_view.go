@@ -454,22 +454,19 @@ func (c *TemporalWorkflowListCommand) pageFetcher(
 	cctx *CommandContext,
 	cl client.Client,
 ) func(next []byte) (workflowPage, error) {
-
-	if c.Limit > 0 && c.Limit < c.PageSize {
-		c.PageSize = c.Limit
-	}
+	pageSize := effectiveListPageSize(c.Limit, c.PageSize)
 	return func(next []byte) (workflowPage, error) {
 		if c.Archived {
 			return cl.ListArchivedWorkflow(cctx, &workflowservice.ListArchivedWorkflowExecutionsRequest{
 				Query:         c.Query,
 				NextPageToken: next,
-				PageSize:      int32(c.PageSize),
+				PageSize:      pageSize,
 			})
 		}
 		return cl.ListWorkflow(cctx, &workflowservice.ListWorkflowExecutionsRequest{
 			Query:         c.Query,
 			NextPageToken: next,
-			PageSize:      int32(c.PageSize),
+			PageSize:      pageSize,
 		})
 	}
 }
