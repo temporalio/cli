@@ -70,7 +70,7 @@ func run() error {
 	if err := validateAPIVersion(requires[apiModule], serverAPIVersion); err != nil {
 		return err
 	}
-	fmt.Println("✓ API dependency matches server")
+	fmt.Println("✓ API dependency is compatible with server")
 
 	fmt.Println("✓ Server dependency version validation passed!")
 	return nil
@@ -152,21 +152,32 @@ func getServerAPIVersion(serverVersion string) (string, error) {
 	return version, nil
 }
 
-// validateAPIVersion ensures the CLI uses exactly the API version the server was released with.
+// validateAPIVersion ensures the CLI uses the API version the server was released with,
+// or a later patch of it.
+//
+// TODO: require an exact match again once a server release catches up with the API version
+// the SDK needs; the patch allowance exists because SDK v1.53.0 requires API v1.64.4.
 func validateAPIVersion(cliAPIVersion, serverAPIVersion string) error {
 	if cliAPIVersion == "" {
 		return fmt.Errorf("API dependency %s not found in go.mod", apiModule)
 	}
-	if cliAPIVersion != serverAPIVersion {
-		return fmt.Errorf(
-			"API dependency version %s does not match server\n"+
-				"  %s: %s\n"+
-				"  Required by %s: %s\n"+
-				"  An SDK or other dependency bump may have raised the API version",
-			cliAPIVersion, apiModule, cliAPIVersion, serverModule, serverAPIVersion,
-		)
+	if cliAPIVersion == serverAPIVersion {
+		return nil
 	}
-	return nil
+	if semver.MajorMinor(cliAPIVersion) == semver.MajorMinor(serverAPIVersion) &&
+		semver.Compare(cliAPIVersion, serverAPIVersion) > 0 {
+		fmt.Printf("Warning: API dependency %s is a later patch than the server's %s\n",
+			cliAPIVersion, serverAPIVersion)
+		return nil
+	}
+	return fmt.Errorf(
+		"API dependency version %s does not match server\n"+
+			"  %s: %s\n"+
+			"  Required by %s: %s\n"+
+			"  Only a later patch of the server's API version is allowed\n"+
+			"  An SDK or other dependency bump may have raised the API version",
+		cliAPIVersion, apiModule, cliAPIVersion, serverModule, serverAPIVersion,
+	)
 }
 
 func fetchLatestRelease() (string, error) {

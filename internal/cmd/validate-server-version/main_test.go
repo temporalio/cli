@@ -65,7 +65,9 @@ func TestValidateAPIVersion(t *testing.T) {
 		wantErr   bool
 	}{
 		{"match", "v1.63.5", "v1.63.5", false},
-		{"cli ahead", "v1.64.3", "v1.63.5", true},
+		{"cli patch ahead", "v1.64.4", "v1.64.3", false},
+		{"cli minor ahead", "v1.64.3", "v1.63.5", true},
+		{"cli ahead of pseudo-version", "v1.64.4", "v1.64.4-0.20261130012705-10b0a097e4de", false},
 		{"cli behind", "v1.63.4", "v1.63.5", true},
 		{"missing", "", "v1.63.5", true},
 	}
