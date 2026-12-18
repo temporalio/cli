@@ -2,8 +2,11 @@ package temporalcli_test
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -34,6 +37,30 @@ const (
 )
 
 func (s *SharedServerSuite) TestActivity_Complete() {
+	run := s.waitActivityStarted()
+	wid := run.GetID()
+	res := s.Execute(
+		"activity", "complete",
+		"--activity-id", activityId,
+		"--workflow-id", wid,
+		"--input", "\"complete-activity-result\"",
+		"--identity", identity,
+		"--address", s.Address(),
+	)
+	s.NoError(res.Err)
+	var actual string
+	s.NoError(run.Get(s.Context, &actual))
+	s.Equal("complete-activity-result", actual)
+
+	started, completed, failed := s.getActivityEvents(wid, activityId)
+	s.NotNil(started)
+	s.Nil(failed)
+	s.NotNil(completed)
+	s.Equal("\"complete-activity-result\"", string(completed.Result.Payloads[0].GetData()))
+	s.Equal(identity, completed.GetIdentity())
+}
+
+func (s *SharedServerSuite) TestActivity_Complete_UsingDeprecatedResult() {
 	run := s.waitActivityStarted()
 	wid := run.GetID()
 	res := s.Execute(
@@ -95,10 +122,209 @@ func (s *SharedServerSuite) TestActivity_Complete_InvalidResult() {
 		"activity", "complete",
 		"--activity-id", activityId,
 		"--workflow-id", run.GetID(),
+		"--input", "{not json}",
+		"--address", s.Address(),
+	)
+	s.ErrorContains(res.Err, "is not valid JSON")
+
+	started, completed, failed := s.getActivityEvents(run.GetID(), activityId)
+	s.Nil(started)
+	s.Nil(completed)
+	s.Nil(failed)
+}
+
+func (s *SharedServerSuite) TestActivity_Complete_InvalidResult_UsingDeprecatedResult() {
+	run := s.waitActivityStarted()
+	res := s.Execute(
+		"activity", "complete",
+		"--activity-id", activityId,
+		"--workflow-id", run.GetID(),
 		"--result", "{not json}",
 		"--address", s.Address(),
 	)
 	s.ErrorContains(res.Err, "is not valid JSON")
+
+	started, completed, failed := s.getActivityEvents(run.GetID(), activityId)
+	s.Nil(started)
+	s.Nil(completed)
+	s.Nil(failed)
+}
+
+func (s *SharedServerSuite) TestActivity_Complete_EmptyResult_InvalidResult_UsingDeprecatedResult() {
+	run := s.waitActivityStarted()
+	res := s.Execute(
+		"activity", "complete",
+		"--activity-id", activityId,
+		"--workflow-id", run.GetID(),
+		"--result", "",
+		"--address", s.Address(),
+	)
+	s.ErrorContains(res.Err, "is not valid JSON")
+
+	started, completed, failed := s.getActivityEvents(run.GetID(), activityId)
+	s.Nil(started)
+	s.Nil(completed)
+	s.Nil(failed)
+}
+
+func (s *SharedServerSuite) TestActivity_Complete_InputFile() {
+	run := s.waitActivityStarted()
+	wid := run.GetID()
+	inputFile := filepath.Join(s.T().TempDir(), "input.json")
+	s.NoError(os.WriteFile(inputFile, []byte("\"complete-activity-result\""), 0o600))
+	res := s.Execute(
+		"activity", "complete",
+		"--activity-id", activityId,
+		"--workflow-id", wid,
+		"--input-file", inputFile,
+		"--identity", identity,
+		"--address", s.Address(),
+	)
+	s.NoError(res.Err)
+	var actual string
+	s.NoError(run.Get(s.Context, &actual))
+	s.Equal("complete-activity-result", actual)
+
+	started, completed, failed := s.getActivityEvents(wid, activityId)
+	s.NotNil(started)
+	s.Nil(failed)
+	s.NotNil(completed)
+	s.Equal("\"complete-activity-result\"", string(completed.Result.Payloads[0].GetData()))
+	s.Equal(identity, completed.GetIdentity())
+}
+
+func (s *SharedServerSuite) TestActivity_Complete_MultipleInputsWithMetadata() {
+	run := s.waitActivityStarted()
+	wid := run.GetID()
+	res := s.Execute(
+		"activity", "complete",
+		"--activity-id", activityId,
+		"--workflow-id", wid,
+		"-i", `{"foo": "bar"}`,
+		"-i", `{"bar": "baz"}`,
+		"--input-meta", "encoding=json/plain",
+		"--input-meta", "messageType=foo",
+		"--input-meta", "messageType=bar",
+		"--address", s.Address(),
+	)
+	s.NoError(res.Err)
+	s.NoError(run.Get(s.Context, nil))
+
+	started, completed, failed := s.getActivityEvents(wid, activityId)
+	s.NotNil(started)
+	s.Nil(failed)
+	s.NotNil(completed)
+	payloads := completed.GetResult().GetPayloads()
+	s.Len(payloads, 2)
+	s.Equal(`{"foo": "bar"}`, string(payloads[0].GetData()))
+	s.Equal(`{"bar": "baz"}`, string(payloads[1].GetData()))
+	s.Equal("json/plain", string(payloads[0].Metadata["encoding"]))
+	s.Equal("json/plain", string(payloads[1].Metadata["encoding"]))
+	s.Equal("foo", string(payloads[0].Metadata["messageType"]))
+	s.Equal("bar", string(payloads[1].Metadata["messageType"]))
+}
+
+func (s *SharedServerSuite) TestActivity_Complete_InputBase64() {
+	run := s.waitActivityStarted()
+	wid := run.GetID()
+	res := s.Execute(
+		"activity", "complete",
+		"--activity-id", activityId,
+		"--workflow-id", wid,
+		"--input", base64.StdEncoding.EncodeToString([]byte("complete-activity-result")),
+		"--input-base64",
+		"--input-meta", "encoding=binary/plain",
+		"--identity", identity,
+		"--address", s.Address(),
+	)
+	s.NoError(res.Err)
+	var actual []byte
+	s.NoError(run.Get(s.Context, &actual))
+	s.Equal("complete-activity-result", string(actual))
+
+	// Not using getActivityEvents because it requires json/plain encoding
+	var completed *history.ActivityTaskCompletedEventAttributes
+	iter := s.Client.GetWorkflowHistory(s.Context, wid, "", false, enums.HISTORY_EVENT_FILTER_TYPE_ALL_EVENT)
+	for iter.HasNext() {
+		event, err := iter.Next()
+		s.NoError(err)
+		if attrs := event.GetActivityTaskCompletedEventAttributes(); attrs != nil {
+			completed = attrs
+		}
+	}
+	s.NotNil(completed)
+	s.Equal("complete-activity-result", string(completed.Result.Payloads[0].GetData()))
+	s.Equal("binary/plain", string(completed.Result.Payloads[0].Metadata["encoding"]))
+	s.Equal(identity, completed.GetIdentity())
+}
+
+func (s *SharedServerSuite) TestActivity_Complete_InvalidResult_ResultAndInputRejected() {
+	run := s.waitActivityStarted()
+	for _, resultArgs := range [][]string{
+		{"--result", "\"from-result\"", "--input", "\"from-input\""},
+		{"--result", "\"from-result\"", "--input-file", "input.json"},
+		{"--result", "", "--input", ""},
+		{"--result", "", "--input-file", ""},
+	} {
+		args := append([]string{
+			"activity", "complete",
+			"--activity-id", activityId,
+			"--workflow-id", run.GetID(),
+			"--address", s.Address(),
+		}, resultArgs...)
+		res := s.Execute(args...)
+		s.ErrorContains(res.Err, "--result cannot be used with --input or --input-file")
+	}
+
+	started, completed, failed := s.getActivityEvents(run.GetID(), activityId)
+	s.Nil(started)
+	s.Nil(completed)
+	s.Nil(failed)
+}
+
+func (s *SharedServerSuite) TestActivity_Complete_EmptyInput() {
+	run := s.waitActivityStarted()
+	res := s.Execute(
+		"activity", "complete",
+		"--activity-id", activityId,
+		"--workflow-id", run.GetID(),
+		"--input", "",
+		"--address", s.Address(),
+	)
+	s.ErrorContains(res.Err, "is not valid JSON")
+
+	started, completed, failed := s.getActivityEvents(run.GetID(), activityId)
+	s.Nil(started)
+	s.Nil(completed)
+	s.Nil(failed)
+}
+
+func (s *SharedServerSuite) TestActivity_Complete_EmptyInputFile() {
+	run := s.waitActivityStarted()
+	res := s.Execute(
+		"activity", "complete",
+		"--activity-id", activityId,
+		"--workflow-id", run.GetID(),
+		"--input-file", "",
+		"--address", s.Address(),
+	)
+	s.ErrorContains(res.Err, "failed reading input file")
+
+	started, completed, failed := s.getActivityEvents(run.GetID(), activityId)
+	s.Nil(started)
+	s.Nil(completed)
+	s.Nil(failed)
+}
+
+func (s *SharedServerSuite) TestActivity_Complete_NoResultOrInput() {
+	run := s.waitActivityStarted()
+	res := s.Execute(
+		"activity", "complete",
+		"--activity-id", activityId,
+		"--workflow-id", run.GetID(),
+		"--address", s.Address(),
+	)
+	s.ErrorContains(res.Err, "must set either --input or --input-file")
 
 	started, completed, failed := s.getActivityEvents(run.GetID(), activityId)
 	s.Nil(started)
@@ -1910,7 +2136,7 @@ func (s *SharedServerSuite) TestActivity_Complete_ByRunId() {
 		"activity", "complete",
 		"--activity-id", "sa-complete-test",
 		"--run-id", runID,
-		"--result", `"completed-externally"`,
+		"--input", `"completed-externally"`,
 		"--identity", identity,
 		"--address", s.Address(),
 	)

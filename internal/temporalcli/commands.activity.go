@@ -807,17 +807,25 @@ func activityDeleteSingleConfirmationMessage(activityOptions *client.GetActivity
 }
 
 func (c *TemporalActivityCompleteCommand) run(cctx *CommandContext, args []string) error {
+	if c.Command.Flags().Changed("result") {
+		if len(c.Input) > 0 || len(c.InputFile) > 0 {
+			return fmt.Errorf("--result cannot be used with --input or --input-file. Use --input")
+		}
+		c.Input = []string{c.Result}
+	} else if len(c.Input) == 0 && len(c.InputFile) == 0 {
+		return fmt.Errorf("must set either --input or --input-file")
+	}
+
+	resultPayloads, err := c.PayloadInputOptions.buildRawInputPayloads()
+	if err != nil {
+		return err
+	}
+
 	cl, err := dialClient(cctx, &c.Parent.ClientOptions)
 	if err != nil {
 		return err
 	}
 	defer cl.Close()
-
-	metadata := map[string][][]byte{"encoding": {[]byte("json/plain")}}
-	resultPayloads, err := CreatePayloads([][]byte{[]byte(c.Result)}, metadata, false)
-	if err != nil {
-		return err
-	}
 
 	_, err = cl.WorkflowService().RespondActivityTaskCompletedById(cctx, &workflowservice.RespondActivityTaskCompletedByIdRequest{
 		Namespace:  c.Parent.Namespace,

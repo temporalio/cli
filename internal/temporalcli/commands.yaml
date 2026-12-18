@@ -243,7 +243,7 @@ commands:
       temporal activity complete \
           --activity-id YourActivityId \
           --workflow-id YourWorkflowId \
-          --result '{"YourResultKey": "YourResultVal"}'
+          --input '{"YourResultKey": "YourResultVal"}'
       ```
 
       Omit `--workflow-id` to target a Standalone Activity by Activity ID
@@ -272,7 +272,10 @@ commands:
       - name: result
         type: string
         description: Result `JSON` to return.
-        required: true
+        deprecated: Use `--input` instead.
+        required: false
+    option-sets:
+      - payload-input
 
   - name: temporal activity count
     summary: Count Standalone Activities matching a query
