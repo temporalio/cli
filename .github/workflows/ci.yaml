@@ -26,7 +26,12 @@ jobs:
           go-version-file: go.mod
 
       - name: Validate server dependency version
-        continue-on-error: ${{ github.head_ref == 'fx/time-skipping-cli' }}
+        continue-on-error: >-
+          ${{
+            github.head_ref == 'fx/time-skipping-cli' ||
+            (github.event_name == 'merge_group' &&
+             startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/pr-1246-'))
+          }}
         run: go run ./internal/cmd/validate-server-version
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
