@@ -1088,3 +1088,7 @@ func (s *SharedServerSuite) TestNexusOperationStart_InvalidSearchAttribute() {
 	s.Error(res.Err)
 	s.ErrorContains(res.Err, "invalid search attribute")
 }
+
+func (s *SharedServerSuite) TestNexusOperationList_LimitBoundsPageSize() {
+	s.assertListPageSizes("nexus", "operation", "list")
+}
