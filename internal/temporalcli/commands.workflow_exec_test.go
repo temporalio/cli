@@ -359,6 +359,56 @@ func (s *SharedServerSuite) TestWorkflow_Execute_ContinueAsNew() {
 	s.Contains(out, "WorkflowExecutionContinuedAsNew")
 }
 
+func (s *SharedServerSuite) TestWorkflow_Execute_ContinueAsNew_DontFollowRuns() {
+	s.Worker().OnDevWorkflow(func(ctx workflow.Context, input any) (any, error) {
+		if input.(float64) < 2 {
+			return nil, workflow.NewContinueAsNewError(ctx, "DevWorkflow", input.(float64)+1)
+		}
+		return nil, nil
+	})
+
+	// Text
+	res := s.Execute(
+		"workflow", "execute",
+		"--address", s.Address(),
+		"--task-queue", s.Worker().Options.TaskQueue,
+		"--type", "DevWorkflow",
+		"-i", "1",
+		"--workflow-id", "my-id1",
+		"--dont-follow-runs",
+	)
+	s.NoError(res.Err)
+	out := res.Stdout.String()
+	s.Contains(out, "WorkflowExecutionContinuedAsNew")
+	s.ContainsOnSameLine(out, "Status", "CONTINUED_AS_NEW")
+	// The continued Run is never followed or reported.
+	s.NotContains(out, "WorkflowExecutionCompleted")
+	// Let the continued Run finish before the test's worker stops.
+	s.NoError(s.Client.GetWorkflow(s.Context, "my-id1", "").Get(s.Context, nil))
+
+	// JSON
+	res = s.Execute(
+		"workflow", "execute",
+		"-o", "json",
+		"--address", s.Address(),
+		"--task-queue", s.Worker().Options.TaskQueue,
+		"--type", "DevWorkflow",
+		"-i", "1",
+		"--workflow-id", "my-id2",
+		"--dont-follow-runs",
+	)
+	s.NoError(res.Err)
+	var jsonOut map[string]any
+	s.NoError(json.Unmarshal(res.Stdout.Bytes(), &jsonOut))
+	s.Equal("my-id2", jsonOut["workflowId"])
+	s.Equal("CONTINUED_AS_NEW", jsonOut["status"])
+	newRunID, _ := jsonPath(jsonOut, "closeEvent", "workflowExecutionContinuedAsNewEventAttributes", "newExecutionRunId").(string)
+	s.NotEmpty(newRunID)
+	s.NotEqual(jsonOut["runId"], newRunID)
+	// Let the continued Run finish before the test's worker stops.
+	s.NoError(s.Client.GetWorkflow(s.Context, "my-id2", newRunID).Get(s.Context, nil))
+}
+
 func (s *SharedServerSuite) TestWorkflow_Execute_ProtoJSON_Input() {
 	// Very meta, use a start workflow request proto as the input to the workflow.
 	startWorkflowReq := &workflowservice.StartWorkflowExecutionRequest{

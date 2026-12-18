@@ -65,6 +65,7 @@ func (c *TemporalWorkflowExecuteCommand) run(cctx *CommandContext, args []string
 			runID:          run.GetRunID(),
 			includeDetails: c.Detailed,
 			follow:         true,
+			dontFollowRuns: c.DontFollowRuns,
 			codec:          codec,
 		}
 		if err := iter.print(cctx); err != nil && cctx.Err() == nil {
@@ -74,7 +75,7 @@ func (c *TemporalWorkflowExecuteCommand) run(cctx *CommandContext, args []string
 		cctx.Printer.Println()
 	}
 
-	// Get the close event, following continue as new
+	// Get the close event, following continue as new unless disabled
 	var closeEvent *history.HistoryEvent
 	for runID := run.GetRunID(); closeEvent == nil; {
 		iter := cl.GetWorkflowHistory(cctx, run.GetID(), runID, true, enums.HISTORY_EVENT_FILTER_TYPE_CLOSE_EVENT)
@@ -83,6 +84,9 @@ func (c *TemporalWorkflowExecuteCommand) run(cctx *CommandContext, args []string
 		} else if closeEvent, err = iter.Next(); err != nil {
 			return fmt.Errorf("failed getting close event: %w", err)
 		} else if canAttr := closeEvent.GetWorkflowExecutionContinuedAsNewEventAttributes(); canAttr != nil {
+			if c.DontFollowRuns {
+				break
+			}
 			closeEvent, runID = nil, canAttr.NewExecutionRunId
 		}
 	}
@@ -94,8 +98,10 @@ func (c *TemporalWorkflowExecuteCommand) run(cctx *CommandContext, args []string
 	} else {
 		err = printTextResult(cctx, closeEvent, duration)
 	}
-	// Log print failure and return workflow failure if workflow failed
-	if closeEvent.EventType != enums.EVENT_TYPE_WORKFLOW_EXECUTION_COMPLETED {
+	// Log print failure and return workflow failure if workflow failed. A
+	// Continue-As-New close event is not a failure when runs are not followed.
+	if closeEvent.EventType != enums.EVENT_TYPE_WORKFLOW_EXECUTION_COMPLETED &&
+		!(c.DontFollowRuns && closeEvent.EventType == enums.EVENT_TYPE_WORKFLOW_EXECUTION_CONTINUED_AS_NEW) {
 		if err != nil {
 			fmt.Fprintf(cctx.Options.Stderr, "Warning: printing workflow output failed: %v\n", err)
 		}
@@ -419,6 +425,8 @@ func (r *workflowJSONResult) setCloseEvent(cctx *CommandContext, closeEvent *his
 		r.Status = "TIMEOUT"
 	case enums.EVENT_TYPE_WORKFLOW_EXECUTION_CANCELED:
 		r.Status = "CANCELED"
+	case enums.EVENT_TYPE_WORKFLOW_EXECUTION_CONTINUED_AS_NEW:
+		r.Status = "CONTINUED_AS_NEW"
 	}
 	if r.CloseEvent, err = cctx.MarshalProtoJSON(closeEvent); err != nil {
 		return fmt.Errorf("failed marshaling status detail: %w", err)
@@ -514,6 +522,8 @@ func printTextResult(
 		result.Status = color.RedString("TIMEOUT")
 	case enums.EVENT_TYPE_WORKFLOW_EXECUTION_CANCELED:
 		result.Status = color.RedString("CANCELED")
+	case enums.EVENT_TYPE_WORKFLOW_EXECUTION_CONTINUED_AS_NEW:
+		result.Status = color.YellowString("CONTINUED_AS_NEW")
 	}
 	return cctx.Printer.PrintStructured(result, printer.StructuredOptions{})
 }
@@ -778,6 +788,8 @@ type structuredHistoryIter struct {
 	includeDetails bool
 	// If set true, long poll the history for updates
 	follow bool
+	// If set true, do not follow Continue-As-New into newer Runs
+	dontFollowRuns bool
 	// If set true, fetch history newest-event-first via GetWorkflowExecutionHistoryReverse
 	reverse bool
 	// If and when the iterator encounters a workflow-terminating event, it will store it here
@@ -873,8 +885,9 @@ func (s *structuredHistoryIter) Next() (any, error) {
 		Type: typeName,
 	}
 
-	// Follow continue as new (forward only; reverse traversal stays within the requested run)
-	if !s.reverse {
+	// Follow continue as new (forward only; reverse traversal and dontFollowRuns
+	// stay within the requested run)
+	if !s.reverse && !s.dontFollowRuns {
 		if attr := event.GetWorkflowExecutionContinuedAsNewEventAttributes(); attr != nil {
 			s.runID = attr.NewExecutionRunId
 			s.iter = nil
