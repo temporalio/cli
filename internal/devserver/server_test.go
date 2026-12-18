@@ -24,7 +24,7 @@ func TestDevServerTimeSkippingDynamicConfigPrecedence(t *testing.T) {
 		workflow, schedule, creation, routing bool
 		rollout, maxSkip                      int
 	}
-	serverDefaults := wantConfig{routing: true, maxSkip: 200}
+	serverDefaults := wantConfig{creation: true, routing: true, rollout: 100, maxSkip: 200}
 	allEnabled := wantConfig{workflow: true, schedule: true, creation: true, routing: true, rollout: 100, maxSkip: 200}
 
 	for _, tc := range []struct {
@@ -68,7 +68,7 @@ func TestDevServerTimeSkippingDynamicConfigPrecedence(t *testing.T) {
 			explicit: map[string]any{
 				dynamicconfig.WorkflowTimeSkippingEnabled.Key().String(): true,
 			},
-			want: wantConfig{workflow: true, routing: true, maxSkip: 200},
+			want: wantConfig{workflow: true, creation: true, routing: true, rollout: 100, maxSkip: 200},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
