@@ -928,3 +928,12 @@ func (o *overrideDisplayTypeFlagValue) Type() string {
 func overrideFlagDisplayType(flag *pflag.Flag, displayType string) {
 	flag.Value = &overrideDisplayTypeFlagValue{Value: flag.Value, displayType: displayType}
 }
+
+// effectiveListPageSize bounds the server request page size to limit when limit is
+// positive and pageSize is unset (0) or exceeds limit.
+func effectiveListPageSize(limit, pageSize int) int32 {
+	if limit > 0 && (pageSize == 0 || limit < pageSize) {
+		return int32(limit)
+	}
+	return int32(pageSize)
+}
