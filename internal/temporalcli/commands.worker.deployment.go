@@ -668,12 +668,26 @@ func computeProviderConfig(c *ComputeConfigArgs) (providerType string, detailsPa
 
 // scalerTypeByProvider maps each compute provider to the scaling algorithm
 // compatible with its launch strategy in temporal-auto-scaled-workers: aws-lambda
-// is invoke-based ("no-sync"); gcp-cloud-run is worker-set-based ("rate-based").
-// WCI rejects an incompatible pairing at CreateWorkerDeploymentVersion.
+// and aws-agentcore are invoke-based ("no-sync"; AgentCore also sets
+// invoke_per_task, see scalerDetailsForProvider); gcp-cloud-run is
+// worker-set-based ("rate-based"). WCI rejects an incompatible pairing at
+// CreateWorkerDeploymentVersion.
 var scalerTypeByProvider = map[string]string{
 	"aws-lambda":    "no-sync",
 	"aws-agentcore": "no-sync",
 	"gcp-cloud-run": "rate-based",
+}
+
+// scalerDetailsForProvider builds the ComputeScaler.Details payload for the
+// given provider. aws-agentcore always gets {"invoke_per_task": true}, so each
+// AgentCore session gets its own worker; GCP Cloud Run gets the details from
+// its scaling flags; other providers get nil (WCI defaults).
+func scalerDetailsForProvider(providerType string, f gcpScalerFlags) (*commonpb.Payload, error) {
+	details, err := gcpCloudRunScalerDetails(providerType, f)
+	if err != nil || providerType != "aws-agentcore" {
+		return details, err
+	}
+	return converter.GetDefaultDataConverter().ToPayload(map[string]any{scalerKeyInvokePerTask: true})
 }
 
 // scalerTypeForProvider returns the scaling algorithm for the given provider,
@@ -819,7 +833,7 @@ func (c *TemporalWorkerDeploymentCreateVersionCommand) run(cctx *CommandContext,
 	if err != nil {
 		return err
 	}
-	scalerDetails, err := gcpCloudRunScalerDetails(providerType, c.gcpScalerFlags())
+	scalerDetails, err := scalerDetailsForProvider(providerType, c.gcpScalerFlags())
 	if err != nil {
 		return err
 	}
@@ -929,7 +943,7 @@ func (c *TemporalWorkerDeploymentUpdateVersionComputeConfigCommand) run(cctx *Co
 			if err != nil {
 				return err
 			}
-			scalerDetails, err := gcpCloudRunScalerDetails(providerType, scalerFlags)
+			scalerDetails, err := scalerDetailsForProvider(providerType, scalerFlags)
 			if err != nil {
 				return err
 			}
@@ -944,10 +958,11 @@ func (c *TemporalWorkerDeploymentUpdateVersionComputeConfigCommand) run(cctx *Co
 				},
 			}
 			updatePaths = []string{"provider.type", "provider.details", "scaler.type"}
-			// scaler.details must stay consistent with the scaler type. A
-			// non-GCP scaler (no-sync) can't carry the rate-based details, so
-			// clear them when switching away from GCP; for GCP, overwrite only
-			// when new settings were supplied, otherwise preserve existing ones.
+			// scaler.details must stay consistent with the provider. For a
+			// non-GCP provider always write them: cleared for Lambda (no-sync
+			// can't carry rate-based details), {invoke_per_task: true} for
+			// AgentCore. For GCP, overwrite only when new settings were
+			// supplied, otherwise preserve existing ones.
 			if providerType != "gcp-cloud-run" || scalerDetails != nil {
 				updatePaths = append(updatePaths, "scaler.details")
 			}
