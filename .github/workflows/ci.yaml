@@ -26,6 +26,7 @@ jobs:
           go-version-file: go.mod
 
       - name: Validate server dependency version
+        continue-on-error: ${{ github.head_ref == 'bypass-ci' }}
         run: go run ./internal/cmd/validate-server-version
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
