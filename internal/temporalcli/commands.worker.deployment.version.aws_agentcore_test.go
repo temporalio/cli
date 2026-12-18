@@ -43,7 +43,8 @@ func (s *SharedServerSuite) TestComputeConfig_AwsAgentcore_Create() {
 		"role_external_id": "ext-id",
 	}, s.decodePayloadMap(sg.GetProvider().GetDetails()))
 	s.Equal("no-sync", sg.GetScaler().GetType())
-	s.Nil(sg.GetScaler().GetDetails())
+	// AgentCore always invokes once per task, so each session gets a Worker.
+	s.Equal(map[string]any{"invoke_per_task": true}, s.decodePayloadMap(sg.GetScaler().GetDetails()))
 
 	// The Version now exists, so creating it again fails and points to update.
 	res = s.Execute(agentcoreComputeConfigArgs("create", s.Address(), deploymentName)...)
@@ -78,7 +79,7 @@ func (s *SharedServerSuite) TestComputeConfig_AwsAgentcore_Update() {
 		s.decodePayloadMap(sg.GetProvider().GetDetails())["endpoint_arn"],
 	)
 	s.Equal("no-sync", sg.GetScaler().GetType())
-	s.Equal(map[string]any{"scale_up_cooloff_ms": float64(500)}, s.decodePayloadMap(sg.GetScaler().GetDetails()))
+	s.Equal(map[string]any{"scale_up_cooloff_ms": float64(500), "invoke_per_task": true}, s.decodePayloadMap(sg.GetScaler().GetDetails()))
 }
 
 func (s *SharedServerSuite) TestComputeConfig_AwsAgentcore_UpdateMissingVersion() {
@@ -140,10 +141,11 @@ func (s *SharedServerSuite) TestComputeConfig_AwsAgentcore_PartialUpdate() {
 	update := onlyUpdate("aws-us-west-2-ac")
 	s.Equal([]string{"scaler.details"}, update.GetUpdateMask().GetPaths())
 	s.Nil(update.GetScalingGroup().GetProvider())
-	s.Equal(map[string]any{"scale_up_cooloff_ms": float64(500)}, s.decodePayloadMap(stored("aws-us-west-2-ac").GetScaler().GetDetails()))
+	s.Equal(map[string]any{"scale_up_cooloff_ms": float64(500), "invoke_per_task": true},
+		s.decodePayloadMap(stored("aws-us-west-2-ac").GetScaler().GetDetails()))
 
 	// The provider flags replace the provider and reset the scaler to the
-	// scaler flags passed with them, which here are none.
+	// scaler flags passed with them, which here are none, plus invoke_per_task.
 	res = s.Execute(args("--scaling-group", "aws-us-west-2-ac",
 		"--endpoint-arn", "arn:aws:bedrock-agentcore:us-west-2:123:runtime/R/runtime-endpoint/E", "--skip-role-and-external-id")...)
 	s.NoError(res.Err)
@@ -154,7 +156,7 @@ func (s *SharedServerSuite) TestComputeConfig_AwsAgentcore_PartialUpdate() {
 	s.Equal(map[string]any{"endpoint_arn": "arn:aws:bedrock-agentcore:us-west-2:123:runtime/R/runtime-endpoint/E"},
 		s.decodePayloadMap(sg.GetProvider().GetDetails()))
 	s.Equal("no-sync", sg.GetScaler().GetType())
-	s.Nil(sg.GetScaler().GetDetails())
+	s.Equal(map[string]any{"invoke_per_task": true}, s.decodePayloadMap(sg.GetScaler().GetDetails()))
 	s.Equal([]enumspb.TaskQueueType{enumspb.TASK_QUEUE_TYPE_ACTIVITY}, sg.GetTaskQueueTypes())
 
 	// The provider flags are passed together, and something must be passed.
@@ -235,6 +237,12 @@ func (s *SharedServerSuite) TestComputeConfig_AwsAgentcore_Errors() {
 			args: append(append([]string{}, create...),
 				"--endpoint-arn", "arn", "--skip-role-and-external-id", "--scaling-group", ""),
 			errText: "--scaling-group cannot be empty",
+		},
+		{
+			name: "pause flag with invoke_per_task",
+			args: append(append([]string{}, create...),
+				"--endpoint-arn", "arn", "--skip-role-and-external-id", "--scale-up-dispatch-rate-epsilon", "0.05"),
+			errText: "--scale-up-dispatch-rate-epsilon is not supported for aws-agentcore",
 		},
 	} {
 		res := s.Execute(tc.args...)
