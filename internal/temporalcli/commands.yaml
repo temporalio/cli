@@ -5485,6 +5485,12 @@ commands:
         description: |
           Display events as sections instead of table.
           Does not apply to JSON output.
+      - name: dont-follow-runs
+        type: bool
+        description: |
+          Do not follow the Workflow Execution across Continue-As-New to newer
+          Runs. Report the Close Event of the first Run instead, which may have
+          status CONTINUED_AS_NEW.
 
   - name: temporal workflow fix-history-json
     summary: Updates an event history JSON file

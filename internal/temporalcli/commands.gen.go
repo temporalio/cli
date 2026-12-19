@@ -5230,7 +5230,8 @@ type TemporalWorkflowExecuteCommand struct {
 	SharedWorkflowStartOptions
 	WorkflowStartOptions
 	PayloadInputOptions
-	Detailed bool
+	Detailed       bool
+	DontFollowRuns bool
 }
 
 func NewTemporalWorkflowExecuteCommand(cctx *CommandContext, parent *TemporalWorkflowCommand) *TemporalWorkflowExecuteCommand {
@@ -5246,6 +5247,7 @@ func NewTemporalWorkflowExecuteCommand(cctx *CommandContext, parent *TemporalWor
 	}
 	s.Command.Args = cobra.NoArgs
 	s.Command.Flags().BoolVar(&s.Detailed, "detailed", false, "Display events as sections instead of table. Does not apply to JSON output.")
+	s.Command.Flags().BoolVar(&s.DontFollowRuns, "dont-follow-runs", false, "Do not follow the Workflow Execution across Continue-As-New to newer Runs. Report the Close Event of the first Run instead, which may have status CONTINUED_AS_NEW.")
 	s.SharedWorkflowStartOptions.BuildFlags(s.Command.Flags())
 	s.WorkflowStartOptions.BuildFlags(s.Command.Flags())
 	s.PayloadInputOptions.BuildFlags(s.Command.Flags())
