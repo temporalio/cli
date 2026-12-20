@@ -186,6 +186,10 @@ option-sets:
       - name: codec-header
         type: string[]
         description: HTTP headers for codec server (KEY=VALUE, repeatable).
+      - name: codec-concurrency
+        type: int
+        description: Maximum number of concurrent inbound requests to the Remote Codec Server.
+        default: 16
       - name: identity
         type: string
         description: Identity of the client submitting requests.
