@@ -1,10 +1,12 @@
 package temporalcli
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
+	computepb "go.temporal.io/api/compute/v1"
 	"go.temporal.io/sdk/converter"
 )
 
@@ -42,6 +44,65 @@ func TestScalerTypeByProviderCoversAllProviders(t *testing.T) {
 		_, ok := scalerTypeByProvider[providerType]
 		require.Truef(t, ok, "provider %q has no scaler mapping", providerType)
 	}
+}
+
+func TestScalerDetailsForProvider(t *testing.T) {
+	// AgentCore always gets invoke_per_task and nothing else, so no
+	// epsilon/suppression keys (which WCI rejects with it) are ever sent.
+	p, err := scalerDetailsForProvider("aws-agentcore", gcpScalerFlags{})
+	require.NoError(t, err)
+	require.NotNil(t, p)
+	var details map[string]any
+	require.NoError(t, converter.GetDefaultDataConverter().FromPayload(p, &details))
+	require.Equal(t, map[string]any{"invoke_per_task": true}, details)
+
+	// Lambda gets no details.
+	p, err = scalerDetailsForProvider("aws-lambda", gcpScalerFlags{})
+	require.NoError(t, err)
+	require.Nil(t, p)
+
+	// The GCP Cloud Run scaling flags are still rejected for AgentCore.
+	_, err = scalerDetailsForProvider("aws-agentcore", gcpScalerFlags{minSet: true})
+	require.ErrorContains(t, err, "only valid with --gcp-cloud-run-worker-pool")
+
+	// GCP is unchanged: nil without flags, the rate-based keys with them.
+	p, err = scalerDetailsForProvider("gcp-cloud-run", gcpScalerFlags{})
+	require.NoError(t, err)
+	require.Nil(t, p)
+	p, err = scalerDetailsForProvider("gcp-cloud-run", gcpScalerFlags{
+		min: 1, minSet: true,
+		max: 10, maxSet: true,
+		initial: 5, initialSet: true,
+		utilization: 0.5, utilizationSet: true,
+		scaleDownStabilization: time.Second, scaleDownStabilizationSet: true,
+	})
+	require.NoError(t, err)
+	details = nil
+	require.NoError(t, converter.GetDefaultDataConverter().FromPayload(p, &details))
+	require.Equal(t, float64(10), details[scalerKeyMaxCount])
+	require.NotContains(t, details, scalerKeyInvokePerTask)
+}
+
+func TestFormatComputeConfigDescription_InvokePerTask(t *testing.T) {
+	scalerDetails, err := scalerDetailsForProvider("aws-agentcore", gcpScalerFlags{})
+	require.NoError(t, err)
+	cc := &computepb.ComputeConfig{
+		ScalingGroups: map[string]*computepb.ComputeConfigScalingGroup{
+			"default": {
+				Provider: &computepb.ComputeProvider{Type: "aws-agentcore"},
+				Scaler:   &computepb.ComputeScaler{Type: "no-sync", Details: scalerDetails},
+			},
+		},
+	}
+	sg := formatComputeConfigDescription(cc).ScalingGroups["default"]
+	require.NotNil(t, sg.Scaler)
+	require.NotNil(t, sg.Scaler.InvokePerTask)
+	require.True(t, *sg.Scaler.InvokePerTask)
+	require.Equal(t, "no-sync (invoke_per_task=true)", scalerSummary(sg.Scaler))
+
+	b, err := json.Marshal(sg.Scaler)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"type": "no-sync", "invokePerTask": true}`, string(b))
 }
 
 func TestGCPCloudRunScalerDetails(t *testing.T) {

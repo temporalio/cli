@@ -3,6 +3,7 @@ package temporalcli
 import (
 	"fmt"
 
+	commonpb "go.temporal.io/api/common/v1"
 	computepb "go.temporal.io/api/compute/v1"
 	"go.temporal.io/sdk/converter"
 )
@@ -12,7 +13,7 @@ func (c *TemporalWorkerDeploymentVersionComputeConfigAwsAgentcoreCreateCommand) 
 	if err != nil {
 		return err
 	}
-	scalerDetails, err := c.NoSyncScalerOptions.details()
+	scalerDetails, err := agentcoreScalerDetails(&c.NoSyncScalerOptions, true)
 	if err != nil {
 		return err
 	}
@@ -28,7 +29,9 @@ func (c *TemporalWorkerDeploymentVersionComputeConfigAwsAgentcoreUpdateCommand) 
 	if err != nil {
 		return err
 	}
-	scalerDetails, err := c.NoSyncScalerOptions.details()
+	// On a provider (re)configuration scaler.details is replaced, so it must
+	// carry invoke_per_task even when no scaler flag is passed.
+	scalerDetails, err := agentcoreScalerDetails(&c.NoSyncScalerOptions, provider != nil)
 	if err != nil {
 		return err
 	}
@@ -72,4 +75,32 @@ func awsAgentcoreProvider(endpointArn string, role *AwsAssumeRoleOptions) (*comp
 		return nil, err
 	}
 	return &computepb.ComputeProvider{Type: awsAgentcoreProviderType, Details: payload}, nil
+}
+
+// agentcoreNoSyncPauseFlags are the no-sync flags that pause Worker starts. The
+// server rejects them with invoke_per_task, which AgentCore always sets.
+var agentcoreNoSyncPauseFlags = []string{
+	"scale-up-dispatch-rate-epsilon",
+	"scale-up-dispatch-rate-epsilon-confirm-ms",
+	"suppress-scale-up-ms",
+	"suppress-poll-interval-ms",
+}
+
+// agentcoreScalerDetails builds the no-sync scaler details for Amazon Bedrock
+// AgentCore: the no-sync flags that are passed plus {"invoke_per_task": true},
+// so that the worker controller invokes once per task and each AgentCore
+// session gets its own Worker. It returns nil when no scaler flag is passed and
+// always is false, so an update leaves scaler.details unchanged.
+func agentcoreScalerDetails(o *NoSyncScalerOptions, always bool) (*commonpb.Payload, error) {
+	for _, flag := range agentcoreNoSyncPauseFlags {
+		if o.FlagSet.Changed(flag) {
+			return nil, fmt.Errorf("--%s is not supported for %s, whose scaler invokes once per task", flag, awsAgentcoreProviderType)
+		}
+	}
+	details := o.detailsMap()
+	if len(details) == 0 && !always {
+		return nil, nil
+	}
+	details[scalerKeyInvokePerTask] = true
+	return converter.GetDefaultDataConverter().ToPayload(details)
 }

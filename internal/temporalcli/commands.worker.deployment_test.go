@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"go.temporal.io/api/common/v1"
+	computepb "go.temporal.io/api/compute/v1"
 	deploymentpb "go.temporal.io/api/deployment/v1"
 	enumspb "go.temporal.io/api/enums/v1"
 	"go.temporal.io/api/workflowservice/v1"
@@ -1890,6 +1891,65 @@ func (s *SharedServerSuite) TestCreateWorkerDeploymentVersion_Errors() {
 	s.ErrorContains(res.Err, "only valid with --gcp-cloud-run-worker-pool")
 }
 
+// TestCreateWorkerDeploymentVersion_ScalerByProvider checks the scaler that
+// create-version sends for each invoke-based provider. It captures the outbound
+// gRPC request and short-circuits it.
+func (s *SharedServerSuite) TestCreateWorkerDeploymentVersion_ScalerByProvider() {
+	var mu sync.Mutex
+	var captured *workflowservice.CreateWorkerDeploymentVersionRequest
+	s.CommandHarness.Options.AdditionalClientGRPCDialOptions = append(
+		s.CommandHarness.Options.AdditionalClientGRPCDialOptions,
+		grpc.WithChainUnaryInterceptor(func(
+			ctx context.Context, method string, req, reply any,
+			cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption,
+		) error {
+			if r, ok := req.(*workflowservice.CreateWorkerDeploymentVersionRequest); ok {
+				mu.Lock()
+				captured = r
+				mu.Unlock()
+				return nil // capture only; do not forward to the server
+			}
+			return invoker(ctx, method, req, reply, cc, opts...)
+		}),
+	)
+	takeScaler := func() *computepb.ComputeScaler {
+		mu.Lock()
+		defer mu.Unlock()
+		s.NotNil(captured)
+		sc := captured.GetComputeConfig().GetScalingGroups()["default"].GetScaler()
+		captured = nil
+		return sc
+	}
+
+	res := s.Execute(
+		"worker", "deployment", "create-version",
+		"--address", s.Address(),
+		"--deployment-name", uuid.NewString(), "--build-id", "1.0",
+		"--aws-agentcore-endpoint-arn", "arn:aws:bedrock-agentcore:us-east-1:123:runtime/r/runtime-endpoint/DEFAULT",
+		"--aws-agentcore-assume-role-arn", "arn:aws:iam::123:role/R",
+		"--aws-agentcore-assume-role-external-id", "x",
+	)
+	s.NoError(res.Err)
+	scaler := takeScaler()
+	s.Equal("no-sync", scaler.GetType())
+	var details map[string]any
+	s.NoError(converter.GetDefaultDataConverter().FromPayload(scaler.GetDetails(), &details))
+	s.Equal(map[string]any{"invoke_per_task": true}, details)
+
+	res = s.Execute(
+		"worker", "deployment", "create-version",
+		"--address", s.Address(),
+		"--deployment-name", uuid.NewString(), "--build-id", "1.0",
+		"--aws-lambda-function-arn", "arn:aws:lambda:us-east-1:123:function:F:1",
+		"--aws-lambda-assume-role-arn", "arn:aws:iam::123:role/R",
+		"--aws-lambda-assume-role-external-id", "x",
+	)
+	s.NoError(res.Err)
+	scaler = takeScaler()
+	s.Equal("no-sync", scaler.GetType())
+	s.Nil(scaler.GetDetails())
+}
+
 // TestUpdateWorkerDeploymentVersionComputeConfig_UpdateModes verifies the shape
 // of the update request for each mode. It captures the outbound gRPC request and
 // short-circuits it, so the assertions don't need a real (GCP-backed) version on
@@ -1965,9 +2025,33 @@ func (s *SharedServerSuite) TestUpdateWorkerDeploymentVersionComputeConfig_Updat
 	req = takeCaptured()
 	s.NotNil(req)
 	sg = req.GetComputeConfigScalingGroups()["default"]
+	s.Contains(sg.GetUpdateMask().GetPaths(), "scaler.type")
 	s.Contains(sg.GetUpdateMask().GetPaths(), "scaler.details")
 	s.Equal("aws-lambda", sg.GetScalingGroup().GetProvider().GetType())
+	s.Equal("no-sync", sg.GetScalingGroup().GetScaler().GetType())
 	s.Nil(sg.GetScalingGroup().GetScaler().GetDetails())
+
+	// Switching to AWS AgentCore sets the no-sync scaler with invoke_per_task
+	// (and nothing else) so each AgentCore session gets its own worker.
+	res = s.Execute(
+		"worker", "deployment", "update-version-compute-config",
+		"--address", s.Address(),
+		"--deployment-name", deploymentName, "--build-id", buildID,
+		"--aws-agentcore-endpoint-arn", "arn:aws:bedrock-agentcore:us-east-1:123:runtime/r/runtime-endpoint/DEFAULT",
+		"--aws-agentcore-assume-role-arn", "arn:aws:iam::123:role/R",
+		"--aws-agentcore-assume-role-external-id", "x",
+	)
+	s.NoError(res.Err)
+	req = takeCaptured()
+	s.NotNil(req)
+	sg = req.GetComputeConfigScalingGroups()["default"]
+	s.Contains(sg.GetUpdateMask().GetPaths(), "scaler.type")
+	s.Contains(sg.GetUpdateMask().GetPaths(), "scaler.details")
+	s.Equal("aws-agentcore", sg.GetScalingGroup().GetProvider().GetType())
+	s.Equal("no-sync", sg.GetScalingGroup().GetScaler().GetType())
+	details = nil
+	s.NoError(converter.GetDefaultDataConverter().FromPayload(sg.GetScalingGroup().GetScaler().GetDetails(), &details))
+	s.Equal(map[string]any{"invoke_per_task": true}, details)
 
 	// Updating only GCP provider fields (no scaler flags) leaves scaler.details
 	// out of the mask, so existing bounds are preserved.

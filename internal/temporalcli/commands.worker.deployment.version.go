@@ -407,6 +407,16 @@ func (o *AwsAssumeRoleOptions) setDetails(details map[string]any) error {
 // server defaults apply. The settings are validated by the server. Config keys:
 // https://github.com/temporalio/temporal-auto-scaled-workers/blob/main/wci/workflow/scaling_algorithm/no_sync_match.go
 func (o *NoSyncScalerOptions) details() (*commonpb.Payload, error) {
+	details := o.detailsMap()
+	if len(details) == 0 {
+		return nil, nil
+	}
+	return converter.GetDefaultDataConverter().ToPayload(details)
+}
+
+// detailsMap returns the no-sync scaler config keys set by the flags that are
+// passed.
+func (o *NoSyncScalerOptions) detailsMap() map[string]any {
 	details := map[string]any{}
 	for flag, value := range map[string]any{
 		"scale-up-backlog-threshold":                o.ScaleUpBacklogThreshold,
@@ -422,10 +432,7 @@ func (o *NoSyncScalerOptions) details() (*commonpb.Payload, error) {
 			details[strings.ReplaceAll(flag, "-", "_")] = value
 		}
 	}
-	if len(details) == 0 {
-		return nil, nil
-	}
-	return converter.GetDefaultDataConverter().ToPayload(details)
+	return details
 }
 
 type formattedComputeConfigDescription struct {
@@ -530,6 +537,7 @@ type formattedScalerDescription struct {
 	ScaleDownStabilizationMs            *int64   `json:"scaleDownStabilizationMs,omitempty"`
 	ScaleUpCooldownMs                   *int64   `json:"scaleUpCooldownMs,omitempty"`
 	ScaleDownCooldownMs                 *int64   `json:"scaleDownCooldownMs,omitempty"`
+	InvokePerTask                       *bool    `json:"invokePerTask,omitempty"`
 }
 
 func formatComputeConfigDescription(cc *computepb.ComputeConfig) formattedComputeConfigDescription {
@@ -580,6 +588,9 @@ func scalerSummary(fs *formattedScalerDescription) string {
 	addInt("scale_down_stabilization_ms", fs.ScaleDownStabilizationMs)
 	addInt("scale_up_cooldown_ms", fs.ScaleUpCooldownMs)
 	addInt("scale_down_cooldown_ms", fs.ScaleDownCooldownMs)
+	if v := fs.InvokePerTask; v != nil {
+		parts = append(parts, scalerKeyInvokePerTask+"="+strconv.FormatBool(*v))
+	}
 	if len(parts) == 0 {
 		return fs.Type
 	}
@@ -610,6 +621,9 @@ func decodeNoSyncScalerSettings(s *computepb.ComputeScaler, fs *formattedScalerD
 	fs.ScaleUpDispatchRateEpsilonConfirmMs = count("scale_up_dispatch_rate_epsilon_confirm_ms")
 	fs.SuppressScaleUpMs = count("suppress_scale_up_ms")
 	fs.SuppressPollIntervalMs = count("suppress_poll_interval_ms")
+	if v, ok := m[scalerKeyInvokePerTask].(bool); ok {
+		fs.InvokePerTask = &v
+	}
 }
 
 // The worker controller's rate-based scaler, which sizes a set of Workers, such
@@ -851,14 +865,18 @@ func formatDrainageInfoProto(drainageInfo *deploymentpb.VersionDrainageInfo) (*f
 
 // Config keys for the WCI rate-based scaler, shared by the build path
 // (gcpCloudRunScalerDetails) and the read path (decodeScalerSettings) so the two
-// never drift. Mirrors:
+// never drift, plus the no-sync scaler's invoke_per_task key, which makes WCI
+// invoke once per no-sync task, with no cooloff or suppression on task-add.
+// Mirrors:
 // https://github.com/temporalio/temporal-auto-scaled-workers/blob/main/wci/workflow/scaling_algorithm/rate_based.go
+// https://github.com/temporalio/temporal-auto-scaled-workers/blob/main/wci/workflow/scaling_algorithm/no_sync_match.go
 const (
 	scalerKeyMinCount          = "min_count"
 	scalerKeyMaxCount          = "max_count"
 	scalerKeyInitialCount      = "initial_count"
 	scalerKeyUtilizationTarget = "utilization_target"
 	scalerKeyNoSyncQuietMs     = "no_sync_quiet_ms"
+	scalerKeyInvokePerTask     = "invoke_per_task"
 )
 
 // scalerCountFromMap reads an integer worker-count value from a decoded scaler
