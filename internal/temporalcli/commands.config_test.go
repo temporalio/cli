@@ -67,8 +67,13 @@ disable_host_verification = true`))
 	// Unknown meta
 	res = h.Execute("config", "get", "--prop", "grpc_meta.wrong")
 	h.ErrorContains(res.Err, `unknown property "grpc_meta.wrong"`)
-	res = h.Execute("config", "get", "--prop", "grpc_meta.some-heAder1")
-	h.ErrorContains(res.Err, `unknown property "grpc_meta.some-heAder1"`)
+
+	// Meta keys are normalized, so any spelling works
+	for _, key := range []string{"some-header1", "some-heAder1", "Some_Header1"} {
+		res = h.Execute("config", "get", "--prop", "grpc_meta."+key)
+		h.NoError(res.Err)
+		h.Contains(res.Stdout.String(), "some-value1")
+	}
 
 	// All props
 	expectedJSON := map[string]any{
@@ -462,6 +467,43 @@ func TestConfig_Set(t *testing.T) {
 		},
 		all,
 	)
+}
+
+func TestConfig_GRPCMetaKeySpelling(t *testing.T) {
+	h := NewCommandHarness(t)
+	defer h.Close()
+
+	f, err := os.CreateTemp("", "")
+	h.NoError(err)
+	defer os.Remove(f.Name())
+	h.NoError(f.Close())
+	h.Options.EnvLookup = EnvLookupMap{"TEMPORAL_CONFIG_FILE": f.Name()}
+
+	res := h.Execute("config", "set", "--prop", "grpc_meta.x-tenant", "--value", "old")
+	h.NoError(res.Err)
+
+	// The last set wins. Two spellings used to be two entries, of which map
+	// iteration order picked one on save, so repeat to catch that.
+	for i := range 20 {
+		value := fmt.Sprintf("new-%v", i)
+		res = h.Execute("config", "set", "--prop", "grpc_meta.X_Tenant", "--value", value)
+		h.NoError(res.Err)
+		h.Equal(
+			map[string]any{
+				"profile": map[string]any{
+					"default": map[string]any{
+						"grpc_meta": map[string]any{"x-tenant": value},
+					},
+				},
+			},
+			readRawTOML(f.Name(), h),
+		)
+	}
+
+	res = h.Execute("config", "delete", "--prop", "grpc_meta.X-Tenant")
+	h.NoError(res.Err)
+	res = h.Execute("config", "get", "--prop", "grpc_meta.x-tenant")
+	h.ErrorContains(res.Err, `unknown property "grpc_meta.x-tenant"`)
 }
 
 func TestConfig_SetPreservesUnknownFields(t *testing.T) {
