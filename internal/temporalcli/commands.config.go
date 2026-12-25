@@ -13,6 +13,12 @@ import (
 	"go.temporal.io/sdk/contrib/envconfig"
 )
 
+// grpcMetaPropKey returns the key of a "grpc_meta." property as it is stored, so
+// that any spelling of a key refers to the same entry.
+func grpcMetaPropKey(prop string) string {
+	return envconfig.NormalizeGRPCMetaKey(strings.TrimPrefix(prop, "grpc_meta."))
+}
+
 func (c *TemporalConfigDeleteCommand) run(cctx *CommandContext, _ []string) error {
 	// Load config
 	profileName := envConfigProfileName(cctx)
@@ -21,7 +27,7 @@ func (c *TemporalConfigDeleteCommand) run(cctx *CommandContext, _ []string) erro
 		return err
 	}
 	if strings.HasPrefix(c.Prop, "grpc_meta.") {
-		key := strings.TrimPrefix(c.Prop, "grpc_meta.")
+		key := grpcMetaPropKey(c.Prop)
 		if _, ok := confProfile.GRPCMeta[key]; !ok {
 			return fmt.Errorf("gRPC meta key %q not found", key)
 		}
@@ -87,7 +93,7 @@ func (c *TemporalConfigGetCommand) run(cctx *CommandContext, _ []string) error {
 		var reflectVal reflect.Value
 		// gRPC meta is special
 		if strings.HasPrefix(c.Prop, "grpc_meta.") {
-			v, ok := confProfile.GRPCMeta[strings.TrimPrefix(c.Prop, "grpc_meta.")]
+			v, ok := confProfile.GRPCMeta[grpcMetaPropKey(c.Prop)]
 			if !ok {
 				return fmt.Errorf("unknown property %q", c.Prop)
 			}
@@ -182,7 +188,7 @@ func (c *TemporalConfigSetCommand) run(cctx *CommandContext, _ []string) error {
 		if confProfile.GRPCMeta == nil {
 			confProfile.GRPCMeta = map[string]string{}
 		}
-		confProfile.GRPCMeta[strings.TrimPrefix(c.Prop, "grpc_meta.")] = c.Value
+		confProfile.GRPCMeta[grpcMetaPropKey(c.Prop)] = c.Value
 	} else {
 		// Get reflect value
 		reflectVal, err := reflectEnvConfigProp(confProfile, c.Prop, false)
