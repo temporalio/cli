@@ -77,6 +77,7 @@ type ClientOptions struct {
 	CodecEndpoint              string
 	CodecAuth                  string
 	CodecHeader                []string
+	CodecConcurrency           int
 	Identity                   string
 	FlagSet                    *pflag.FlagSet
 }
@@ -104,6 +105,7 @@ func (v *ClientOptions) BuildFlags(f *pflag.FlagSet) {
 	f.StringVar(&v.CodecEndpoint, "codec-endpoint", "", "Remote Codec Server endpoint. Env: TEMPORAL_CODEC_ENDPOINT. Config: codec.endpoint.")
 	f.StringVar(&v.CodecAuth, "codec-auth", "", "Authorization header for Codec Server requests. Env: TEMPORAL_CODEC_AUTH. Config: codec.auth.")
 	f.StringArrayVar(&v.CodecHeader, "codec-header", nil, "HTTP headers for codec server (KEY=VALUE, repeatable).")
+	f.IntVar(&v.CodecConcurrency, "codec-concurrency", 16, "Maximum number of concurrent inbound requests to the Remote Codec Server.")
 	f.StringVar(&v.Identity, "identity", "", "Identity of the client submitting requests.")
 }
 
@@ -128,5 +130,6 @@ func (v *ClientOptions) HideFlags() {
 	v.FlagSet.Lookup("codec-endpoint").Hidden = true
 	v.FlagSet.Lookup("codec-auth").Hidden = true
 	v.FlagSet.Lookup("codec-header").Hidden = true
+	v.FlagSet.Lookup("codec-concurrency").Hidden = true
 	v.FlagSet.Lookup("identity").Hidden = true
 }
