@@ -2,6 +2,7 @@ package temporalcli_test
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -133,4 +134,111 @@ func TestEnv_DeprecationWarningBypassesLogger(t *testing.T) {
 			h.False(strings.Contains(stderr, "level="), "warning should not be a structured log message")
 		})
 	}
+}
+
+func TestEnv_FlagsWithEqualsSign(t *testing.T) {
+	t.Run("--env overrides TEMPORAL_ENV", func(t *testing.T) {
+		h, envFile := createEnvTestContext(t)
+		h.Options.DeprecatedEnvConfig.EnvConfigFile = envFile
+		h.Options.EnvLookup = EnvLookupMap{"TEMPORAL_ENV": "staging"}
+
+		// JSON output shows that the settings of prod were applied
+		res := h.Execute("env", "get", "--env=prod", "-k", "output")
+
+		h.NoError(res.Err)
+		h.JSONEq(`[{"property": "output", "value": "json"}]`, res.Stdout.String())
+	})
+
+	t.Run("--env fails for an unknown environment", func(t *testing.T) {
+		h, envFile := createEnvTestContext(t)
+		h.Options.DeprecatedEnvConfig.EnvConfigFile = envFile
+
+		res := h.Execute("env", "get", "--env=missing")
+
+		h.ErrorContains(res.Err, `environment "missing" not found`)
+	})
+
+	t.Run("--env-file selects the file", func(t *testing.T) {
+		h, envFile := createEnvTestContext(t)
+
+		res := h.Execute("env", "list", "--env-file="+envFile)
+
+		h.NoError(res.Err)
+		h.Contains(res.Stdout.String(), "prod")
+		h.Contains(res.Stdout.String(), "staging")
+	})
+}
+
+func TestEnv_FlagValueThatLooksLikeEnvFile(t *testing.T) {
+	h, envFile := createEnvTestContext(t)
+	otherFile := filepath.Join(t.TempDir(), "other.yaml")
+
+	res := h.Execute("env", "set", "--env-file", envFile, "--env", "prod",
+		"-k", "tag", "--value", "--env-file="+otherFile)
+
+	h.NoError(res.Err)
+	h.NoFileExists(otherFile)
+	b, err := os.ReadFile(envFile)
+	h.NoError(err)
+	h.Contains(string(b), "tag: --env-file="+otherFile)
+}
+
+func TestEnv_CompletesPartialEnvName(t *testing.T) {
+	for _, args := range [][]string{{"--env", "p"}, {"--env=p"}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			h, envFile := createEnvTestContext(t)
+			h.Options.DeprecatedEnvConfig.EnvConfigFile = envFile
+
+			res := h.Execute(append([]string{"__complete", "env", "get"}, args...)...)
+
+			h.NoError(res.Err)
+			h.Contains(res.Stdout.String(), ":0")
+		})
+	}
+}
+
+// Cobra parses the flags of the completed command after the env file would be
+// read, so completion must not depend on the default environment or file.
+func TestEnv_CompletionIgnoresDefaults(t *testing.T) {
+	t.Run("missing TEMPORAL_ENV", func(t *testing.T) {
+		h, envFile := createEnvTestContext(t)
+		h.Options.DeprecatedEnvConfig.EnvConfigFile = envFile
+		h.Options.EnvLookup = EnvLookupMap{"TEMPORAL_ENV": "missing"}
+
+		res := h.Execute("__complete", "env", "get", "--env", "prod", "--ke")
+
+		h.NoError(res.Err)
+		h.Contains(res.Stdout.String(), "--key")
+	})
+
+	t.Run("invalid default file", func(t *testing.T) {
+		h, envFile := createEnvTestContext(t)
+		defaultFile := filepath.Join(os.Getenv("HOME"), ".config", "temporalio", "temporal.yaml")
+		h.NoError(os.MkdirAll(filepath.Dir(defaultFile), 0o700))
+		h.NoError(os.WriteFile(defaultFile, []byte("KEY=value\n"), 0o600))
+
+		res := h.Execute("__complete", "env", "get", "--env-file", envFile, "--ke")
+
+		h.NoError(res.Err)
+		h.Contains(res.Stdout.String(), "--key")
+	})
+}
+
+// createEnvTestContext writes an env file with two environments. The home
+// directory is empty, so the default env file does not exist.
+func createEnvTestContext(t *testing.T) (h *CommandHarness, envFile string) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
+	h = NewCommandHarness(t)
+	h.Options.EnvLookup = EnvLookupMap{}
+	envFile = filepath.Join(t.TempDir(), "temporal.yaml")
+	h.NoError(os.WriteFile(envFile, []byte(`env:
+  prod:
+    output: json
+  staging:
+    output: text
+`), 0o600))
+	return h, envFile
 }

@@ -130,8 +130,7 @@ type DeprecatedEnvConfig struct {
 }
 
 // NewCommandContext creates a CommandContext for use by the rest of the CLI.
-// Among other things, this parses the env config file and modifies
-// options/flags according to the parameters set there.
+// The env config file is read later, after the flags are parsed.
 //
 // A CommandContext and CancelFunc are always returned, even in the event of an
 // error; this is so the CommandContext can be used to print an appropriate
@@ -191,49 +190,39 @@ func (c *CommandContext) preprocessOptions() error {
 		}
 	}
 
-	// Update options according to the env file. MUST BE DONE LAST.
-	//
-	// Why last?  Callers need the CommandContext to be usable no matter what,
-	// because they rely on it to print errors even if env parsing fails.  In
-	// that situation, we will return both the CommandContext AND an error.
-	if !c.Options.DeprecatedEnvConfig.DisableEnvConfig {
-		if c.Options.DeprecatedEnvConfig.EnvConfigFile == "" {
-			// Default to --env-file, prefetched from CLI args
-			for i, arg := range c.Options.Args {
-				if arg == "--env-file" && i+1 < len(c.Options.Args) {
-					c.Options.DeprecatedEnvConfig.EnvConfigFile = c.Options.Args[i+1]
-				}
-			}
-			// Default to inside home dir
-			if c.Options.DeprecatedEnvConfig.EnvConfigFile == "" {
-				c.Options.DeprecatedEnvConfig.EnvConfigFile = defaultDeprecatedEnvConfigFile("temporalio", "temporal")
-			}
-		}
+	return nil
+}
 
-		if c.Options.DeprecatedEnvConfig.EnvConfigName == "" {
-			c.Options.DeprecatedEnvConfig.EnvConfigName = "default"
-			if envVal, _ := c.Options.EnvLookup.LookupEnv(temporalEnv); envVal != "" {
-				c.Options.DeprecatedEnvConfig.EnvConfigName = envVal
-			}
-			// Default to --env, prefetched from CLI args
-			for i, arg := range c.Options.Args {
-				if arg == "--env" && i+1 < len(c.Options.Args) {
-					c.Options.DeprecatedEnvConfig.EnvConfigName = c.Options.Args[i+1]
-				}
-			}
-		}
+// loadDeprecatedEnvConfig reads the env file. It needs parsed flags, because
+// --env and --env-file select what to read.
+func (c *CommandContext) loadDeprecatedEnvConfig(flags *pflag.FlagSet) error {
+	conf := &c.Options.DeprecatedEnvConfig
+	if conf.DisableEnvConfig {
+		return nil
+	}
 
-		// Load env flags
-		if c.Options.DeprecatedEnvConfig.EnvConfigFile != "" {
-			var err error
-			c.DeprecatedEnvConfigValues, err = readDeprecatedEnvConfigFile(c.Options.DeprecatedEnvConfig.EnvConfigFile)
-			if err != nil {
-				return err
-			}
+	if conf.EnvConfigFile == "" {
+		conf.EnvConfigFile = flags.Lookup("env-file").Value.String()
+	}
+	// Default to inside home dir
+	if conf.EnvConfigFile == "" {
+		conf.EnvConfigFile = defaultDeprecatedEnvConfigFile("temporalio", "temporal")
+	}
+
+	if conf.EnvConfigName == "" {
+		envFlag := flags.Lookup("env")
+		conf.EnvConfigName = envFlag.Value.String()
+		if envVal, _ := c.Options.EnvLookup.LookupEnv(temporalEnv); envVal != "" && !envFlag.Changed {
+			conf.EnvConfigName = envVal
 		}
 	}
 
-	return nil
+	if conf.EnvConfigFile == "" {
+		return nil
+	}
+	var err error
+	c.DeprecatedEnvConfigValues, err = readDeprecatedEnvConfigFile(conf.EnvConfigFile)
+	return err
 }
 
 const flagEnvVarAnnotation = "__temporal_env_var"
@@ -404,9 +393,6 @@ func Execute(ctx context.Context, options CommandOptions) {
 	// if an error was returned. This is so we can use the context to print an
 	// error message using the appropriate Fail() method, regardless of why the
 	// failure occurred.
-	//
-	// (In most cases, an error here likely means a problem with the user's env
-	// config file, or some other issue in their environment.)
 	cctx, cancel, err := NewCommandContext(ctx, options)
 	defer cancel()
 
@@ -641,6 +627,17 @@ func (c *TemporalCommand) initCommand(cctx *CommandContext) {
 	c.Command.PersistentPreRunE = func(cmd *cobra.Command, args []string) error {
 		// Set command
 		cctx.CurrentCommand = cmd
+		if isCompletionCommand(cmd.Name()) {
+			// Cobra parses the flags of the completed command later, so the
+			// selected environment is not known yet. Completion doesn't need it.
+			cctx.Options.DeprecatedEnvConfig = DeprecatedEnvConfig{EnvConfigName: "default", DisableEnvConfig: true}
+		}
+		if err := cctx.loadDeprecatedEnvConfig(c.Command.PersistentFlags()); err != nil {
+			// The command usage doesn't help to fix the env file
+			cmd.SilenceErrors = true
+			cmd.SilenceUsage = true
+			return err
+		}
 		// Populate environ. We will make the error return here which will cause
 		// usage to be printed.
 		if err := cctx.populateFlagsFromEnv(cmd.Flags()); err != nil {
