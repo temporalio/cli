@@ -86,6 +86,20 @@ func TestExtension_InvokesComplete(t *testing.T) {
 	assert.Equal(t, "Args: temporal-foo __complete \n", res.Stdout.String())
 }
 
+func TestExtension_PassesEnvFileWithoutReadingIt(t *testing.T) {
+	h := newExtensionHarness(t)
+	h.createExtension("temporal-foo", codeEchoArgs)
+	envFile := filepath.Join(t.TempDir(), "extension.env")
+	require.NoError(t, os.WriteFile(envFile, []byte("KEY=value\n"), 0o600))
+
+	for _, args := range [][]string{{"--env-file", envFile}, {"--env-file=" + envFile}} {
+		res := h.Execute(append([]string{"foo"}, args...)...)
+
+		assert.NoError(t, res.Err)
+		assert.Equal(t, "Args: temporal-foo "+strings.Join(args, " ")+"\n", res.Stdout.String())
+	}
+}
+
 func TestExtension_ConvertsDashToUnderscoreInLookup(t *testing.T) {
 	h := newExtensionHarness(t)
 	h.createExtension("temporal-foo-bar_baz", codeEchoArgs)

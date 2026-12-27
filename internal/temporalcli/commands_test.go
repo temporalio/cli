@@ -174,7 +174,7 @@ func (h *CommandHarness) execute(ctx context.Context, stdin io.Reader, args ...s
 	options.Args = args
 	// Disable env if no env file and no --env-file arg
 	options.DeprecatedEnvConfig.DisableEnvConfig =
-		options.DeprecatedEnvConfig.EnvConfigFile == "" && !slices.Contains(args, "--env-file")
+		options.DeprecatedEnvConfig.EnvConfigFile == "" && !slices.ContainsFunc(args, isEnvFileFlag)
 	// Set default env name if disabled, otherwise we'll fail with missing environment
 	if options.DeprecatedEnvConfig.DisableEnvConfig {
 		options.DeprecatedEnvConfig.EnvConfigName = "default"
@@ -196,6 +196,10 @@ func (h *CommandHarness) execute(ctx context.Context, stdin io.Reader, args ...s
 		h.t.Logf("Stderr:\n-----\n%s\n-----", &res.Stderr)
 	}
 	return res
+}
+
+func isEnvFileFlag(arg string) bool {
+	return arg == "--env-file" || strings.HasPrefix(arg, "--env-file=")
 }
 
 type EnvLookupMap map[string]string
