@@ -485,6 +485,7 @@ func (s *SharedServerSuite) TestSchedule_List() {
 		"--interval",
 		"10d",
 		"--schedule-search-attribute", `TestSchedule_List="here"`,
+		"--schedule-memo", `scheduleMemo="list test"`,
 	)
 	s.NoError(res.Err)
 
@@ -500,8 +501,7 @@ func (s *SharedServerSuite) TestSchedule_List() {
 		out = res.Stdout.String()
 		assert.Contains(t, out, schedId)
 	}, 10*time.Second, time.Second)
-	s.ContainsOnSameLine(out, schedId, "DevWorkflow", "0s" /*jitter*/, "false", "{}" /*memo*/)
-	s.ContainsOnSameLine(out, "TestSchedule_List")
+	s.ContainsOnSameLine(out, schedId, "DevWorkflow", "0s" /*jitter*/, "false", "TestSchedule_List", "scheduleMemo")
 
 	// table
 
