@@ -17,10 +17,10 @@ require (
 	github.com/stretchr/testify v1.12.1
 	github.com/temporalio/cli/cliext v0.0.0
 	github.com/temporalio/ui-server/v2 v2.61.0
-	go.temporal.io/api v1.64.4
+	go.temporal.io/api v1.64.6-0.20261210223111-92be189c46a6
 	go.temporal.io/sdk v1.53.0
 	go.temporal.io/sdk/contrib/envconfig v1.1.0
-	go.temporal.io/server v1.33.0
+	go.temporal.io/server v1.34.0-170.0
 	golang.org/x/exp v0.0.0-20260611194520-c48552f49976
 	golang.org/x/mod v0.42.0
 	golang.org/x/term v0.48.0
@@ -175,6 +175,7 @@ require (
 	go.opentelemetry.io/otel/trace v1.47.0 // indirect
 	go.opentelemetry.io/proto/otlp v1.11.0 // indirect
 	go.temporal.io/auto-scaled-workers v0.0.0-20261113173819-782664acf475 // indirect
+	go.temporal.io/testx v0.0.0-20261212171719-00b669b8c2b0 // indirect
 	go.uber.org/atomic v1.11.0 // indirect
 	go.uber.org/dig v1.19.0 // indirect
 	go.uber.org/fx v1.24.0 // indirect
