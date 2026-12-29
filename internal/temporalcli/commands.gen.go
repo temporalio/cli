@@ -3877,6 +3877,7 @@ func NewTemporalWorkerCommand(cctx *CommandContext, parent *TemporalCommand) *Te
 	s.Command.AddCommand(&NewTemporalWorkerCountCommand(cctx, &s).Command)
 	s.Command.AddCommand(&NewTemporalWorkerDeploymentCommand(cctx, &s).Command)
 	s.Command.AddCommand(&NewTemporalWorkerDescribeCommand(cctx, &s).Command)
+	s.Command.AddCommand(&NewTemporalWorkerDrainCommand(cctx, &s).Command)
 	s.Command.AddCommand(&NewTemporalWorkerListCommand(cctx, &s).Command)
 	s.ClientOptions.BuildFlags(s.Command.PersistentFlags())
 	s.ClientOptions.HideFlags()
@@ -5026,6 +5027,36 @@ func NewTemporalWorkerDescribeCommand(cctx *CommandContext, parent *TemporalWork
 	s.Command.Args = cobra.NoArgs
 	s.Command.Flags().StringVar(&s.WorkerInstanceKey, "worker-instance-key", "", "Worker instance key to describe. Required.")
 	_ = cobra.MarkFlagRequired(s.Command.Flags(), "worker-instance-key")
+	s.Command.Run = func(c *cobra.Command, args []string) {
+		if err := s.run(cctx, args); err != nil {
+			cctx.Options.Fail(err)
+		}
+	}
+	return &s
+}
+
+type TemporalWorkerDrainCommand struct {
+	Parent            *TemporalWorkerCommand
+	Command           cobra.Command
+	WorkerInstanceKey string
+	Yes               bool
+}
+
+func NewTemporalWorkerDrainCommand(cctx *CommandContext, parent *TemporalWorkerCommand) *TemporalWorkerDrainCommand {
+	var s TemporalWorkerDrainCommand
+	s.Parent = parent
+	s.Command.DisableFlagsInUseLine = true
+	s.Command.Use = "drain [flags]"
+	s.Command.Short = "Move Workflows off a dead multi-session Worker (Experimental)"
+	if hasHighlighting {
+		s.Command.Long = "Drain the queue of a multi-session Worker that died, so that every Workflow\nwith a Task waiting for that Worker moves to other Workers:\n\n\x1b[1mtemporal worker drain \\\n    --namespace YourNamespace \\\n    --worker-instance-key YourKey\x1b[0m\n\nThe server normally does this itself when a Worker dies. Use this command if\nWorkflows are still stuck on the dead Worker afterwards.\n\nThis drains the whole Worker, not a single Workflow. It only works on a Worker\nthat the server no longer lists, so it fails if \x1b[1mtemporal worker describe\x1b[0m\nstill finds the Worker.\n\nTo find the key, look at the history of a stuck Workflow:\n\n\x1b[1mtemporal workflow show \\\n    --namespace YourNamespace \\\n    --workflow-id YourWorkflowId \\\n    --detailed\x1b[0m\n\nThe key is the last \x1b[1msessionInfo.workerQueue\x1b[0m. If there is none, it is\n\x1b[1minheritedSessionInfo.workerQueue\x1b[0m in the first event. If \x1b[1mexclusiveWorker\x1b[0m is\ntrue next to it, the Workflow belongs to a single-session Worker, which this\ncommand does not drain.\n\nNote: This is an experimental feature and may change in the future."
+	} else {
+		s.Command.Long = "Drain the queue of a multi-session Worker that died, so that every Workflow\nwith a Task waiting for that Worker moves to other Workers:\n\n```\ntemporal worker drain \\\n    --namespace YourNamespace \\\n    --worker-instance-key YourKey\n```\n\nThe server normally does this itself when a Worker dies. Use this command if\nWorkflows are still stuck on the dead Worker afterwards.\n\nThis drains the whole Worker, not a single Workflow. It only works on a Worker\nthat the server no longer lists, so it fails if `temporal worker describe`\nstill finds the Worker.\n\nTo find the key, look at the history of a stuck Workflow:\n\n```\ntemporal workflow show \\\n    --namespace YourNamespace \\\n    --workflow-id YourWorkflowId \\\n    --detailed\n```\n\nThe key is the last `sessionInfo.workerQueue`. If there is none, it is\n`inheritedSessionInfo.workerQueue` in the first event. If `exclusiveWorker` is\ntrue next to it, the Workflow belongs to a single-session Worker, which this\ncommand does not drain.\n\nNote: This is an experimental feature and may change in the future."
+	}
+	s.Command.Args = cobra.NoArgs
+	s.Command.Flags().StringVar(&s.WorkerInstanceKey, "worker-instance-key", "", "Worker instance key of the dead Worker to drain. Required.")
+	_ = cobra.MarkFlagRequired(s.Command.Flags(), "worker-instance-key")
+	s.Command.Flags().BoolVarP(&s.Yes, "yes", "y", false, "Don't prompt to confirm the drain.")
 	s.Command.Run = func(c *cobra.Command, args []string) {
 		if err := s.run(cctx, args); err != nil {
 			cctx.Options.Fail(err)

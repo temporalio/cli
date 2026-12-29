@@ -1,6 +1,7 @@
 package temporalcli
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -8,6 +9,8 @@ import (
 	"github.com/temporalio/cli/internal/printer"
 	deploymentpb "go.temporal.io/api/deployment/v1"
 	enumspb "go.temporal.io/api/enums/v1"
+	"go.temporal.io/api/serviceerror"
+	sessionpb "go.temporal.io/api/session/v1"
 	workerpb "go.temporal.io/api/worker/v1"
 	"go.temporal.io/api/workflowservice/v1"
 	"google.golang.org/protobuf/types/known/durationpb"
@@ -84,6 +87,10 @@ type workerDescribeDetail struct {
 	Plugins                    []pluginInfo `cli:",cardOmitEmpty"`
 }
 
+const workerDrainWarning = `The server does not list this Worker. That is expected for a dead Worker, but a
+mistyped key looks the same. Draining moves every Workflow with a Task waiting
+for this Worker to other Workers.`
+
 func (c *TemporalWorkerCountCommand) run(cctx *CommandContext, args []string) error {
 	cl, err := dialClient(cctx, &c.Parent.ClientOptions)
 	if err != nil {
@@ -139,6 +146,99 @@ func (c *TemporalWorkerDescribeCommand) run(cctx *CommandContext, args []string)
 
 	formatted := formatWorkerDescribeDetail(hb)
 	return cctx.Printer.PrintStructured(formatted, printer.StructuredOptions{})
+}
+
+func (c *TemporalWorkerDrainCommand) run(cctx *CommandContext, args []string) error {
+	// The flag is required, but an unset shell variable still passes an empty value, which the server would not drain.
+	if c.WorkerInstanceKey == "" {
+		return fmt.Errorf("worker instance key must not be empty")
+	}
+
+	cl, err := dialClient(cctx, &c.Parent.ClientOptions)
+	if err != nil {
+		return err
+	}
+	defer cl.Close()
+
+	resp, err := cl.WorkflowService().DescribeWorker(cctx, &workflowservice.DescribeWorkerRequest{
+		Namespace:         c.Parent.Namespace,
+		WorkerInstanceKey: c.WorkerInstanceKey,
+	})
+	if err == nil {
+		return workerStillListedError(c.WorkerInstanceKey, resp.GetWorkerInfo().GetWorkerHeartbeat())
+	}
+	// The server reports the namespace as not found when no Worker there has sent a heartbeat since the server
+	// restarted. If the namespace really does not exist, the shutdown below fails.
+	var notFound *serviceerror.NotFound
+	var namespaceNotFound *serviceerror.NamespaceNotFound
+	if !errors.As(err, &notFound) && !errors.As(err, &namespaceNotFound) {
+		return fmt.Errorf("unable to check whether worker is still alive: %w", err)
+	}
+
+	fmt.Fprintln(cctx.Options.Stderr, workerDrainWarning)
+	yes, err := cctx.promptYes(fmt.Sprintf("Drain Worker %q? y/N", c.WorkerInstanceKey), c.Yes)
+	if err != nil {
+		return err
+	}
+	if !yes {
+		return fmt.Errorf("user denied confirmation")
+	}
+
+	// The server drains a multi-session Worker's queues when that Worker shuts down, so send the shutdown that the dead
+	// Worker never sent. The heartbeat says only what the server needs to start the drain.
+	_, err = cl.WorkflowService().ShutdownWorker(cctx, &workflowservice.ShutdownWorkerRequest{
+		Namespace:         c.Parent.Namespace,
+		Identity:          c.Parent.Identity,
+		Reason:            "temporal worker drain",
+		WorkerInstanceKey: c.WorkerInstanceKey,
+		// A multi-session Worker's sticky queue is named after its instance key.
+		StickyTaskQueue: c.WorkerInstanceKey,
+		WorkerHeartbeat: &workerpb.WorkerHeartbeat{
+			WorkerInstanceKey: c.WorkerInstanceKey,
+			Status:            enumspb.WORKER_STATUS_SHUTDOWN,
+			SessionOptions: &sessionpb.WorkerSessionOptions{
+				Admission: &sessionpb.WorkerSessionOptions_MultiSession{MultiSession: &sessionpb.MultiSessionOptions{}},
+			},
+		},
+	})
+	if err != nil {
+		return fmt.Errorf("unable to drain worker: %w", err)
+	}
+
+	// The server drains in the background and does not report when it is done.
+	if cctx.JSONOutput {
+		return cctx.Printer.PrintStructured(struct {
+			WorkerInstanceKey string `json:"workerInstanceKey"`
+			Status            string `json:"status"`
+		}{
+			WorkerInstanceKey: c.WorkerInstanceKey,
+			Status:            "DRAIN_REQUESTED",
+		}, printer.StructuredOptions{})
+	}
+	cctx.Printer.Println("Drain requested. If a Workflow is still stuck in a few minutes, run this command again.")
+	cctx.Printer.Println("If that does not help, the Workflow is probably stuck for another reason.")
+	return nil
+}
+
+// workerStillListedError explains why a Worker that the server still lists is not drained. The server lists a Worker
+// until its heartbeats expire, so the Worker can be running or can have just died.
+func workerStillListedError(workerInstanceKey string, hb *workerpb.WorkerHeartbeat) error {
+	lastHeartbeat := "unknown"
+	if t := hb.GetHeartbeatTime(); t != nil {
+		lastHeartbeat = t.AsTime().Format(time.RFC3339)
+	}
+	return fmt.Errorf(`worker %s was not drained: the server still lists it as alive
+
+  Last heartbeat: %s
+  Task Queue:     %s
+
+Only a Worker that the server no longer lists can be drained.
+
+- If this Worker is running, a drain is not the fix. The Workflow is stuck for
+  another reason. Start with "temporal workflow describe".
+- If this Worker just died, wait a few minutes for its heartbeats to expire. The
+  server then drains it on its own. If the Workflow is still stuck after that,
+  run this command again`, workerInstanceKey, lastHeartbeat, hb.GetTaskQueue())
 }
 
 func (c *TemporalWorkerListCommand) run(cctx *CommandContext, args []string) error {
