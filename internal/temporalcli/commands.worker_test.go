@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	deploymentpb "go.temporal.io/api/deployment/v1"
 	enumspb "go.temporal.io/api/enums/v1"
+	"go.temporal.io/api/serviceerror"
 	workerpb "go.temporal.io/api/worker/v1"
 	"go.temporal.io/api/workflowservice/v1"
 	"google.golang.org/grpc"
@@ -237,6 +239,98 @@ func (s *SharedServerSuite) TestWorkerHeartbeat_Describe() {
 	)
 	s.NoError(res.Err)
 	s.Contains(res.Stdout.String(), heartbeat.WorkerIdentity)
+}
+
+// Worker drain shuts down only a Worker that the server does not list, and only once confirmed.
+func (s *SharedServerSuite) TestWorkerDrain() {
+	alive, err := s.recordWorkerHeartbeat()
+	s.NoError(err)
+	deadKey := "dead-worker-" + uuid.NewString()
+
+	for _, tc := range []struct {
+		name        string
+		key         string
+		namespace   string
+		stdin       string
+		args        []string
+		describeErr error
+		drained     bool
+		output      string
+		errors      []string
+	}{
+		{name: "confirmed", key: deadKey, stdin: "y\n", drained: true, output: "Drain Worker \"" + deadKey + "\"? y/N Drain requested"},
+		{name: "yes flag", key: deadKey, args: []string{"--yes"}, drained: true, output: "Drain requested"},
+		{name: "json with yes flag", key: deadKey, args: []string{"--yes", "--output", "json"}, drained: true},
+		{name: "no worker listed in namespace", key: deadKey, args: []string{"--yes"}, drained: true, output: "Drain requested",
+			describeErr: serviceerror.NewNamespaceNotFound(uuid.NewString())},
+		{name: "empty key", args: []string{"--yes"}, errors: []string{"must not be empty"}},
+		{name: "json without yes flag", key: deadKey, args: []string{"--output", "json"}, errors: []string{"must bypass prompts"}},
+		{name: "denied", key: deadKey, stdin: "n\n", errors: []string{"user denied confirmation"}},
+		{name: "alive", key: alive.GetWorkerInstanceKey(), args: []string{"--yes"},
+			errors: []string{"still lists it as alive", alive.GetHeartbeatTime().AsTime().Format(time.RFC3339), alive.GetTaskQueue()}},
+		{name: "liveness unknown", key: deadKey, args: []string{"--yes"}, describeErr: serviceerror.NewPermissionDenied("no access", ""),
+			errors: []string{"unable to check whether worker is still alive", "no access"}},
+		{name: "unknown namespace", key: deadKey, namespace: "missing-" + uuid.NewString(), args: []string{"--yes"},
+			errors: []string{"unable to drain worker", "is not found"}},
+	} {
+		s.T().Run(tc.name, func(t *testing.T) {
+			h := NewCommandHarness(t)
+			defer h.Close()
+			var shutdown *workflowservice.ShutdownWorkerRequest
+			h.Options.AdditionalClientGRPCDialOptions = append(
+				h.Options.AdditionalClientGRPCDialOptions,
+				grpc.WithChainUnaryInterceptor(func(
+					ctx context.Context,
+					method string, req, reply any,
+					cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption,
+				) error {
+					switch r := req.(type) {
+					case *workflowservice.DescribeWorkerRequest:
+						if tc.describeErr != nil {
+							return serviceerror.ToStatus(tc.describeErr).Err() // as the server sends it
+						}
+					case *workflowservice.ShutdownWorkerRequest:
+						if tc.namespace != "" {
+							break // the server rejects the unknown namespace
+						}
+						shutdown = r
+						return nil
+					}
+					return invoker(ctx, method, req, reply, cc, opts...)
+				}),
+			)
+			h.Stdin.WriteString(tc.stdin)
+
+			args := []string{"worker", "drain", "--address", s.Address(), "--worker-instance-key", tc.key}
+			if tc.namespace != "" {
+				args = append(args, "--namespace", tc.namespace)
+			}
+			res := h.Execute(append(args, tc.args...)...)
+
+			require.Contains(t, res.Stdout.String(), tc.output)
+			if !tc.drained {
+				require.Nil(t, shutdown)
+				for _, message := range tc.errors {
+					require.ErrorContains(t, res.Err, message)
+				}
+				return
+			}
+			require.NoError(t, res.Err)
+			require.Contains(t, res.Stderr.String(), "a\nmistyped key looks the same")
+			require.NotContains(t, res.Stdout.String(), "mistyped key")
+			if slices.Contains(tc.args, "json") {
+				require.JSONEq(t, fmt.Sprintf(`{"workerInstanceKey": %q, "status": "DRAIN_REQUESTED"}`, tc.key), res.Stdout.String())
+			}
+			require.NotNil(t, shutdown)
+			require.Equal(t, s.Namespace(), shutdown.GetNamespace())
+			require.Equal(t, tc.key, shutdown.GetWorkerInstanceKey())
+			require.Equal(t, tc.key, shutdown.GetStickyTaskQueue())
+			// The server drains only if the final heartbeat is from a multi-session Worker.
+			require.Equal(t, tc.key, shutdown.GetWorkerHeartbeat().GetWorkerInstanceKey())
+			require.Equal(t, enumspb.WORKER_STATUS_SHUTDOWN, shutdown.GetWorkerHeartbeat().GetStatus())
+			require.NotNil(t, shutdown.GetWorkerHeartbeat().GetSessionOptions().GetMultiSession())
+		})
+	}
 }
 
 func (s *SharedServerSuite) recordWorkerHeartbeat() (*workerpb.WorkerHeartbeat, error) {

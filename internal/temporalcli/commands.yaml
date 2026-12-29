@@ -2833,6 +2833,50 @@ commands:
         description: Worker instance key to describe.
         required: true
 
+  - name: temporal worker drain
+    summary: Move Workflows off a dead multi-session Worker (Experimental)
+    description: |
+      Drain the queue of a multi-session Worker that died, so that every Workflow
+      with a Task waiting for that Worker moves to other Workers:
+
+      ```
+      temporal worker drain \
+          --namespace YourNamespace \
+          --worker-instance-key YourKey
+      ```
+
+      The server normally does this itself when a Worker dies. Use this command if
+      Workflows are still stuck on the dead Worker afterwards.
+
+      This drains the whole Worker, not a single Workflow. It only works on a Worker
+      that the server no longer lists, so it fails if `temporal worker describe`
+      still finds the Worker.
+
+      To find the key, look at the history of a stuck Workflow:
+
+      ```
+      temporal workflow show \
+          --namespace YourNamespace \
+          --workflow-id YourWorkflowId \
+          --detailed
+      ```
+
+      The key is the last `sessionInfo.workerQueue`. If there is none, it is
+      `inheritedSessionInfo.workerQueue` in the first event. If `exclusiveWorker` is
+      true next to it, the Workflow belongs to a single-session Worker, which this
+      command does not drain.
+
+      Note: This is an experimental feature and may change in the future.
+    options:
+      - name: worker-instance-key
+        type: string
+        description: Worker instance key of the dead Worker to drain.
+        required: true
+      - name: yes
+        short: y
+        type: bool
+        description: Don't prompt to confirm the drain.
+
   - name: temporal env
     summary: Manage environments
     description: |
