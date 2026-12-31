@@ -45,6 +45,17 @@ func (c *TemporalWorkflowCancelCommand) run(cctx *CommandContext, args []string)
 	if err != nil {
 		return err
 	} else if exec != nil {
+		// The server accepts a cancel request for a closed workflow without
+		// error, so check the status first to avoid reporting a cancellation
+		// that did not happen. If describe fails, fall through to the cancel
+		// request so it can report the error.
+		desc, descErr := cl.DescribeWorkflowExecution(cctx, exec.WorkflowId, exec.RunId)
+		if status := desc.GetWorkflowExecutionInfo().GetStatus(); descErr == nil &&
+			status != enums.WORKFLOW_EXECUTION_STATUS_UNSPECIFIED &&
+			status != enums.WORKFLOW_EXECUTION_STATUS_RUNNING {
+			cctx.Printer.Println(fmt.Sprintf("Workflow %v is already closed with status %v, nothing to cancel", exec.WorkflowId, status))
+			return nil
+		}
 		err = cl.CancelWorkflow(cctx, exec.WorkflowId, exec.RunId)
 		if err != nil {
 			return fmt.Errorf("failed to cancel workflow: %w", err)
