@@ -622,6 +622,41 @@ func (s *SharedServerSuite) TestWorkflow_Cancel_SingleWorkflowSuccess() {
 	s.Error(workflow.ErrCanceled, run.Get(s.Context, nil))
 }
 
+func (s *SharedServerSuite) TestWorkflow_Cancel_AlreadyCompleted() {
+	s.Worker().OnDevWorkflow(func(ctx workflow.Context, a any) (any, error) {
+		return "done", nil
+	})
+
+	run, err := s.Client.ExecuteWorkflow(
+		s.Context,
+		client.StartWorkflowOptions{TaskQueue: s.Worker().Options.TaskQueue},
+		DevWorkflow,
+		"ignored",
+	)
+	s.NoError(err)
+	s.NoError(run.Get(s.Context, nil))
+
+	res := s.Execute(
+		"workflow", "cancel",
+		"--address", s.Address(),
+		"-w", run.GetID(),
+	)
+	s.NoError(res.Err)
+	s.Contains(res.Stdout.String(), "already closed")
+	s.NotContains(res.Stdout.String(), "Canceled workflow")
+
+	// The workflow stays completed and no cancel request is recorded.
+	desc, err := s.Client.DescribeWorkflowExecution(s.Context, run.GetID(), "")
+	s.NoError(err)
+	s.Equal(enums.WORKFLOW_EXECUTION_STATUS_COMPLETED, desc.WorkflowExecutionInfo.Status)
+	iter := s.Client.GetWorkflowHistory(s.Context, run.GetID(), "", false, enums.HISTORY_EVENT_FILTER_TYPE_ALL_EVENT)
+	for iter.HasNext() {
+		event, err := iter.Next()
+		s.NoError(err)
+		s.NotEqual(enums.EVENT_TYPE_WORKFLOW_EXECUTION_CANCEL_REQUESTED, event.EventType)
+	}
+}
+
 func (s *SharedServerSuite) TestWorkflow_Batch_Update_Options_Versioning_Override() {
 	buildId1 := "id1-" + uuid.NewString()
 	buildId2 := "id2-" + uuid.NewString()
